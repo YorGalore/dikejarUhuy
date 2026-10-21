@@ -15,6 +15,16 @@ docs
 # would let the image serve assets that no longer exist.
 staticfiles/
 
+# Local uploads must never be baked into the image. Provenance capture writes raw
+# payloads here during development; shipping them would put collected social-media
+# content into every container built from this tree.
+media/
+
+# Non-default SQLite files (a --keepdb run, a second DATABASE_URL). The production
+# image talks to Postgres; a stray .sqlite3 in the build context is always a mistake.
+*.sqlite3
+*.sqlite3-journal
+
 # Reference material and screenshots that live at the repo root. Scoped to the root on
 # purpose: an unanchored *.png would also silently drop any image added under static/,
 # and the missing logo would only surface in production.

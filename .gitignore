@@ -11,6 +11,21 @@ db.sqlite3
 # Build output of collectstatic.
 staticfiles/
 
+# Uploaded media. Nothing writes here today — settings.py defines neither MEDIA_ROOT
+# nor MEDIA_URL — but the provenance work adds raw-payload capture, and the first
+# FileField to land will default to a path under the working directory. Without this
+# rule the next `git add -A` would commit scraped social-media payloads into history,
+# where they cannot be removed without a rewrite. Anchored at any depth because a
+# FileField's upload_to is not fixed yet.
+media/
+
+# Any SQLite database, not just the default one. A test run, a --keepdb run, or a
+# second DATABASE_URL all produce files that carry real mention content.
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+
 # Reference material dropped into the repo (SRS source documents, screenshots). Kept out
 # of history deliberately: they are large binaries that git cannot diff, and they are
 # inputs to the work rather than part of it.
