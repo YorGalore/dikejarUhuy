@@ -4,8 +4,12 @@
 # then fails with "no such file or directory", naming a file that plainly exists.
 *.sh text eol=lf
 Dockerfile text eol=lf
-docker-compose.yml text eol=lf
 .dockerignore text eol=lf
+
+# Any compose variant, including docker-compose.test.yml. Listed as a glob rather than
+# one line per file so that adding a third compose file later does not silently miss
+# this rule -- a CRLF compose file fails to parse with an error that names no line.
+docker-compose*.yml text eol=lf
 
 # GitHub Actions reads these on Linux runners. The same CRLF hazard as entrypoint.sh
 # applies, and a workflow file that fails to parse reports as "invalid workflow" with no
