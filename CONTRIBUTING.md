@@ -191,6 +191,31 @@ python manage.py test apps.governance --keepdb
 There is no pytest and no test configuration file. Django's own runner is the only
 runner; adding a second one would split the suite.
 
+### Running against Postgres
+
+The suite defaults to SQLite, which is fine for iterating on view and model logic. It is
+**not** fine for anything touching a migration that adds or drops a constraint: SQLite
+ignores many `ALTER TABLE` differences silently, so such a migration can pass locally and
+fail in production.
+
+```bash
+docker compose -f docker-compose.test.yml up -d
+
+# 5433, not 5432: a developer machine often already has a Postgres on 5432.
+DATABASE_URL=postgres://pantau:test-only-not-a-secret@127.0.0.1:5433/pantau \
+  python manage.py test
+
+docker compose -f docker-compose.test.yml down -v
+```
+
+`docker-compose.test.yml` is separate from `docker-compose.yml` on purpose. The
+production compose file has no port mapping on its `db` service — the database is
+reachable only from inside the compose network, which is the correct default. Do not add
+a port mapping to it; use the test file.
+
+The test database uses `tmpfs`, so `down -v` genuinely discards it. A schema that
+survives across branches is how a failure becomes impossible to reproduce.
+
 ### Conventions worth copying
 
 - Open a non-trivial test module with a paragraph explaining **what bug class it
