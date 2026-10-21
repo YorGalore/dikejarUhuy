@@ -10,8 +10,14 @@ name: test
 # here and fail in production. The provenance work drops two of them.
 
 on:
+  # Every branch, not just master. A workflow that only runs on master and on pull
+  # requests gives no feedback while the work is being written: the first time a
+  # contributor learns the suite is broken is when they open the pull request, which is
+  # also the moment they are least willing to go back and fix it properly.
+  #
+  # The concurrency group below cancels superseded runs per ref, so pushing a work in
+  # progress branch does not queue up a backlog of doomed runs.
   push:
-    branches: [master]
   pull_request:
 
 concurrency:
