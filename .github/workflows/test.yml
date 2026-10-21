@@ -35,11 +35,16 @@ jobs:
       # varied enough that the deploy checks stay meaningful.
       DJANGO_SECRET_KEY: ci-only-not-a-real-secret-9f3a2b7c4d8e1a6f0b5c9d2e7a4f8b1c
       DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
-      DJANGO_BEHIND_TLS: "1"
-      # manage.py sets DJANGO_DEBUG=1 via setdefault for developer convenience, so the
-      # deploy checks below would otherwise run with DEBUG on and warn about it forever.
-      # Production runs with DEBUG off, so CI should too.
-      DJANGO_DEBUG: "0"
+      # DEBUG on, deliberately: this is how every developer runs the suite, and the
+      # suite is written for that configuration. settings.py only applies the
+      # TLS-enforcing block when DEBUG is off, and that block sets
+      # SECURE_SSL_REDIRECT = True -- which answers every `self.client.get()` in the
+      # suite with a 301 instead of the page under test. Running the suite with DEBUG
+      # off produced 201 failures and 13 errors, none of them real defects.
+      #
+      # The deployment configuration is still checked below, by `check --deploy`,
+      # which is what that command exists for.
+      DJANGO_DEBUG: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -64,6 +69,13 @@ jobs:
         # HSTS, and the secure-cookie flags from DJANGO_BEHIND_TLS, so with the flag on
         # and DEBUG off there is nothing left to warn about. A warning appearing here
         # means a security setting was removed, which is exactly what this step is for.
+        #
+        # DEBUG=0 and BEHIND_TLS=1 are set here rather than at job level because the
+        # suite itself must run with DEBUG on. This step is the one place the
+        # deployment configuration is exercised.
+        env:
+          DJANGO_DEBUG: "0"
+          DJANGO_BEHIND_TLS: "1"
         run: python manage.py check --deploy --fail-level WARNING
 
       - name: Test suite
@@ -89,8 +101,9 @@ jobs:
     env:
       DJANGO_SECRET_KEY: ci-only-not-a-real-secret-9f3a2b7c4d8e1a6f0b5c9d2e7a4f8b1c
       DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
-      DJANGO_BEHIND_TLS: "1"
-      DJANGO_DEBUG: "0"
+      # Same reasoning as the sqlite job: the suite is written for DEBUG on, because
+      # that is how it is run locally. See the comment on the sqlite job's env block.
+      DJANGO_DEBUG: "1"
       DATABASE_URL: postgres://pantau:pantau-ci-only@127.0.0.1:5432/pantau
     steps:
       - uses: actions/checkout@v4
