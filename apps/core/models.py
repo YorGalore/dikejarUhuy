@@ -72,6 +72,11 @@ class Platform(models.Model):
 class Province(models.Model):
     name = models.CharField(max_length=100, unique=True)
     population_online = models.PositiveIntegerField(default=0)
+    # F-07. Other spellings people actually write: "DIY" for "DI Yogyakarta",
+    # "Jateng" for "Jawa Tengah". Kept as tenant-editable data rather than a
+    # constant in `analytics.location` because no rule derives these — they are
+    # conventions, and the code has no business inventing them.
+    aliases = models.JSONField(default=list, blank=True)
 
     def __str__(self):
         return self.name
@@ -80,6 +85,9 @@ class Province(models.Model):
 class Regency(models.Model):
     province = models.ForeignKey(Province, on_delete=models.CASCADE, related_name="regencies")
     name = models.CharField(max_length=100)
+    # See `Province.aliases`. A regency needs its own because "KP" and "Kulonprogo"
+    # are used in the same posts that never spell the name out.
+    aliases = models.JSONField(default=list, blank=True)
 
     class Meta:
         verbose_name_plural = "regencies"

@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.utils import timezone
 
 from .models import (
     ApifyCredential, AuditLogEntry, CollectionRun, MonitoredDomain, MonitoringKeyword,
@@ -31,7 +32,10 @@ class MonitoringKeywordAdmin(admin.ModelAdmin):
 admin.site.register(PoliticalMonitoringPermission)
 @admin.register(CollectionRun)
 class CollectionRunAdmin(admin.ModelAdmin):
-    list_display = ("source", "project", "status", "items_found", "cost_estimate", "started_at")
+    list_display = (
+        "source", "project", "status", "items_found", "cost_estimate",
+        "started_at", "finished_at",
+    )
     list_filter = ("project", "source", "status")
 
 
@@ -60,14 +64,32 @@ class ScheduledJobAdmin(admin.ModelAdmin):
 
     list_display = (
         "job_type", "project", "cadence_minutes", "enabled",
-        "next_run_at", "last_status", "consecutive_failures",
+        "next_run_at", "last_status", "consecutive_failures", "lease_state",
     )
     list_filter = ("job_type", "enabled", "last_status")
     # Outcome fields are written by the scheduler; editing them by hand would falsify the
-    # record of what actually ran.
+    # record of what actually ran. The lease belongs here for the same reason and one
+    # more: hand-editing `leased_until` would either strand a job forever or hand a
+    # running job to a second worker, and both look like a scheduler bug from outside.
     readonly_fields = (
         "last_run_at", "last_status", "last_error", "last_detail", "consecutive_failures",
+        "leased_until", "leased_by",
     )
+
+    @admin.display(description="Sewa")
+    def lease_state(self, obj):
+        """Readable at a glance, because the raw datetime is not.
+
+        The question an operator actually has is "is anything running this right
+        now?", and a timestamp only answers it after mental arithmetic against the
+        current clock — which is exactly the arithmetic people get wrong under
+        pressure.
+        """
+        if obj.leased_until is None:
+            return "bebas"
+        if obj.leased_until < timezone.now():
+            return f"kedaluwarsa ({obj.leased_by or 'tanpa pemegang'})"
+        return f"dipegang {obj.leased_by or 'tanpa nama'}"
 
 
 @admin.register(RegulatoryDocument)

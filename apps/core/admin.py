@@ -48,8 +48,39 @@ admin.site.register(User, GuardedUserAdmin)
 admin.site.register(Tenant)
 admin.site.register(Project)
 admin.site.register(Platform)
-admin.site.register(Province)
-admin.site.register(Regency)
+
+
+@admin.register(Province)
+class ProvinceAdmin(admin.ModelAdmin):
+    """Aliases are editable here on purpose.
+
+    They exist because "DIY" cannot be derived from "DI Yogyakarta" by any rule worth
+    writing. That makes them tenant knowledge, and the admin is where tenant knowledge
+    is edited — not a constant in `analytics.location` that needs a deploy to change.
+    """
+
+    list_display = ("name", "population_online", "alias_count")
+    search_fields = ("name",)
+
+    @admin.display(description="Jumlah alias")
+    def alias_count(self, obj):
+        return len(obj.aliases or [])
+
+
+@admin.register(Regency)
+class RegencyAdmin(admin.ModelAdmin):
+    """See `ProvinceAdmin` — same reasoning for the regency-level aliases."""
+
+    list_display = ("name", "province", "alias_count")
+    list_filter = ("province",)
+    search_fields = ("name",)
+    list_select_related = ("province",)
+
+    @admin.display(description="Jumlah alias")
+    def alias_count(self, obj):
+        return len(obj.aliases or [])
+
+
 admin.site.register(AnalystProfile)
 
 

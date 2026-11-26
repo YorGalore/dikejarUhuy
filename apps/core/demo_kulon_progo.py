@@ -561,10 +561,14 @@ def _seed_mentions(project, province, regency, issues, programs, actors):
 
     mentions = []
     for index, (title, outlet, subject, sentiment, issue_key, program_name, days_ago) in enumerate(NEWS_ITEMS, start=1):
+        # Scoped to the project, not keyed on `external_id` alone. Since 0025 the
+        # provider identifier is no longer globally unique — that was the point of
+        # F-03 — so a bare `external_id` lookup could match another tenant's row and
+        # then attach this project's IssueLabels to a mention it does not own.
         mention, _ = Mention.objects.get_or_create(
+            project=project,
             external_id=f"demo-kulon-progo-news-{index:02d}",
             defaults={
-                "project": project,
                 "platform": news_platform,
                 "province": province,
                 "regency": regency,

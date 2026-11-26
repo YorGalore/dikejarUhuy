@@ -10,7 +10,52 @@ from .models import (
 
 admin.site.register(Coalition)
 admin.site.register(PoliticalIssue)
-admin.site.register(Mention)
+
+
+@admin.register(Mention)
+class MentionAdmin(admin.ModelAdmin):
+    """Provenance first, legacy flags out of sight.
+
+    The default listing showed every field, including `is_scraped` — a column that is
+    `FALSE` for the entire pre-0025 corpus and is no longer read by any report. Next to
+    real columns it reads as a fact about the row, when it is really an artefact of an
+    earlier design. The provenance fields that *are* maintained are shown instead, so
+    the admin answers "where did this come from?" rather than inviting the reader to
+    trust a column nothing writes.
+
+    `is_scraped` is still filterable, because an operator debugging an old row may
+    legitimately need it. It is simply not presented as the summary of the row.
+    """
+
+    list_display = (
+        "id", "platform", "author_handle", "collector", "collected_at",
+        "has_payload", "sentiment", "posted_at",
+    )
+    list_filter = ("platform", "collector", "sentiment", "is_scraped")
+    search_fields = ("author_handle", "content_snippet", "source_url", "external_id")
+    # `payload_checksum` is a copy of a value held in the payload table; `source_identity`
+    # is derived and can be recomputed. Both are useful to read and misleading to edit by
+    # hand, so they are read-only here.
+    #
+    # The location trio belongs to the same category for a different reason:
+    # `analytics.location` is the single writer that keeps province, regency, score and
+    # note consistent with each other. Editing one of them by hand produces a row whose
+    # note describes a place it no longer points at. An analyst who needs to overrule
+    # the matcher sets `location_source = manual` through `location.apply`, which writes
+    # all of it at once.
+    readonly_fields = (
+        "source_identity", "payload_checksum",
+        "location_source", "location_confidence", "location_note",
+    )
+    list_select_related = ("platform",)
+    date_hierarchy = "posted_at"
+
+    @admin.display(boolean=True, description="Muatan tersimpan")
+    def has_payload(self, obj):
+        """Whether the raw payload exists, which is what makes the checksum checkable."""
+        return bool(obj.payload_checksum)
+
+
 @admin.register(AlertRule)
 class AlertRuleAdmin(admin.ModelAdmin):
     list_display = ("name", "project", "condition_type", "channel", "is_active")
