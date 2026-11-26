@@ -25,6 +25,7 @@ media/
 *.sqlite3-journal
 *.sqlite3-wal
 *.sqlite3-shm
+db.sqlite3.bak-*
 
 # Reference material dropped into the repo (SRS source documents, screenshots). Kept out
 # of history deliberately: they are large binaries that git cannot diff, and they are
