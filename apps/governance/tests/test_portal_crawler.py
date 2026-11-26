@@ -92,6 +92,132 @@ class PortalCrawlTest(SimpleTestCase):
         self.assertEqual(len(items), 1)
         self.assertIn("Pemerintah Kabupaten", items[0]["body"])
         self.assertEqual(get.call_count, 2)
+        # The article response is what actually contained this article's text, so it is
+        # what must be carried as the raw payload.
+        self.assertIn(b"Pemerintah Kabupaten", items[0]["_raw"])
+
+    def test_listing_does_not_invent_a_publication_date(self):
+        """A listing page states no date for its links, and the parser must not make one up.
+
+        `source_identity` hashes `posted_at`. A fabricated `timezone.now()` therefore
+        gives the same article a new identity on every scan, so deduplication fails and
+        the article is stored again each time. `None` is the honest value; `crawl()`
+        replaces it only if the article itself states a date.
+        """
+        listing = b"<a href='/berita/a'>Bupati Kulon Progo membuka acara</a>"
+        items = portal_crawler.parse_listing(listing, "https://test.portal/")
+
+        self.assertEqual(len(items), 1)
+        self.assertIsNone(items[0]["posted_at"])
+
+    def test_listing_article_without_a_date_stays_undated(self):
+        """The same guarantee through `crawl()`, where the article is fetched."""
+        listing = b"<a href='/berita/a'>Bupati Kulon Progo membuka acara</a>"
+        article = b"""<article><h1>Bupati Kulon Progo membuka acara</h1>
+        <p>Pemerintah Kabupaten Kulon Progo menjelaskan program kepada warga.</p></article>"""
+        spec = portal_crawler.PortalSpec(
+            "listing", "https://test.portal/", ("https://test.portal/berita/",)
+        )
+        domain = SimpleNamespace(domain="test.portal", feed_url="")
+        with mock.patch.object(portal_crawler, "_robots_allows", return_value=True):
+            with mock.patch.object(
+                portal_crawler, "_get", side_effect=[
+                    (listing, "text/html; charset=utf-8", "https://test.portal/"),
+                    (article, "text/html; charset=utf-8", "https://test.portal/berita/a"),
+                ]
+            ):
+                with mock.patch.dict(portal_crawler.PORTALS, {"test.portal": spec}):
+                    items = portal_crawler.crawl(domain, ["Bupati Kulon Progo"])
+
+        self.assertEqual(len(items), 1)
+        self.assertIsNone(
+            items[0]["posted_at"],
+            "tanggal karangan membuat identitas berubah setiap pemindaian",
+        )
+
+    def test_rss_items_carry_their_own_xml_as_raw_payload(self):
+        """The bug this pins: RSS items already have `body`, so `crawl()` never fetches
+        an article and never sets `_raw`. Six mentions landed with an empty payload and
+        the checksum of the empty string before this was caught.
+
+        Capturing the node in `parse_rss` is the fix, because that is where the element
+        is still in hand.
+        """
+        raw = b"""<rss><channel>
+        <item><title>Bupati Kulon Progo tinjau pasar</title>
+        <link>https://test.portal/berita/a</link>
+        <description>Harga sembako stabil.</description>
+        <pubDate>Mon, 20 Oct 2026 08:00:00 +0700</pubDate></item>
+        </channel></rss>"""
+        items = portal_crawler.parse_rss(raw)
+
+        self.assertEqual(len(items), 1)
+        self.assertTrue(items[0]["body"] or items[0]["description"])
+        self.assertIn("_raw", items[0])
+        self.assertIn("Bupati Kulon Progo", items[0]["_raw"])
+
+    def test_rss_crawl_preserves_raw_payload_without_a_second_fetch(self):
+        """An RSS listing that already carries the article body needs no second fetch.
+
+        This mirrors the real feed that exposed the bug: `prolimannews.id` publishes
+        `content:encoded`, so `parse_rss` produces a `body`, `crawl()` skips the article
+        fetch, and the raw payload has to come from `parse_rss` or not at all.
+        """
+        feed = b"""<rss xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+        <item><title>Bupati Kulon Progo tinjau pasar</title>
+        <link>https://test.portal/berita/a</link>
+        <description>Harga sembako stabil.</description>
+        <content:encoded>Bupati Kulon Progo meninjau pasar dan memastikan harga stabil.</content:encoded>
+        </item>
+        </channel></rss>"""
+        spec = portal_crawler.PortalSpec(
+            "rss", "https://test.portal/feed/", ("https://test.portal/berita/",)
+        )
+        domain = SimpleNamespace(domain="test.portal", feed_url="https://test.portal/feed/")
+        # `_robots_allows` also calls `_get`, so it is patched out entirely: the count
+        # below is meant to measure article fetches, not robots probes.
+        with mock.patch.object(portal_crawler, "_robots_allows", return_value=True):
+            with mock.patch.object(
+                portal_crawler,
+                "_get",
+                return_value=(feed, "application/rss+xml", "https://test.portal/feed/"),
+            ) as get:
+                with mock.patch.dict(portal_crawler.PORTALS, {"test.portal": spec}):
+                    items = portal_crawler.crawl(domain, ["Bupati Kulon Progo"])
+
+        self.assertEqual(len(items), 1)
+        self.assertEqual(get.call_count, 1, "RSS dengan body tidak perlu ambil artikel")
+        self.assertIn("Bupati Kulon Progo", items[0]["_raw"])
+
+    def test_rss_without_body_stores_the_article_it_fetched(self):
+        """When a second fetch does happen, that response is the payload.
+
+        It is the response that actually contained the article's text, so it is the
+        honest thing to keep — a checksum over the RSS stub would prove less.
+        """
+        feed = b"""<rss><channel>
+        <item><title>Bupati Kulon Progo tinjau pasar</title>
+        <link>https://test.portal/berita/a</link>
+        <description>Harga sembako stabil.</description></item>
+        </channel></rss>"""
+        article = b"""<article><h1>Bupati Kulon Progo tinjau pasar</h1>
+        <p>Pemerintah Kabupaten Kulon Progo memastikan harga sembako stabil.</p></article>"""
+        spec = portal_crawler.PortalSpec(
+            "rss", "https://test.portal/feed/", ("https://test.portal/berita/",)
+        )
+        domain = SimpleNamespace(domain="test.portal", feed_url="https://test.portal/feed/")
+        with mock.patch.object(portal_crawler, "_robots_allows", return_value=True):
+            with mock.patch.object(
+                portal_crawler, "_get", side_effect=[
+                    (feed, "application/rss+xml", "https://test.portal/feed/"),
+                    (article, "text/html; charset=utf-8", "https://test.portal/berita/a"),
+                ]
+            ):
+                with mock.patch.dict(portal_crawler.PORTALS, {"test.portal": spec}):
+                    items = portal_crawler.crawl(domain, ["Bupati Kulon Progo"])
+
+        self.assertEqual(len(items), 1)
+        self.assertIn(b"Pemerintah Kabupaten", items[0]["_raw"])
 
     @mock.patch.object(portal_crawler, "_robots_allows", return_value=False)
     def test_denied_starter_fails_closed(self, _robots):

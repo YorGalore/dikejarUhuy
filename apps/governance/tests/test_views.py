@@ -160,7 +160,11 @@ class KonfigurasiViewTest(TestCase):
         MonitoringKeyword.objects.update(is_active=False)
         response = self.client.post("/konfigurasi/pindai/")
         self.assertRedirects(response, "/konfigurasi/")
-        self.assertEqual(Mention.objects.filter(is_scraped=True).count(), 0)
+        # The intent is "a blocked scan creates no mentions". The old assertion counted
+        # `is_scraped=True`, which was 0 for every row in the database and stayed 0 after
+        # a successful scan too — so it could not fail for the reason it named. Counting
+        # the project's rows tests the intent directly.
+        self.assertEqual(Mention.objects.filter(project=self.project).count(), 0)
 
     def test_delete_actor_removes_row(self):
         # ISS-KONFIGURASI-005: actors were previously toggle-only, with no way to
