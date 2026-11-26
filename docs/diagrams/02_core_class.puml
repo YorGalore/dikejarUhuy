@@ -35,10 +35,14 @@ class Platform {
 class Province {
   + name: CharField(100, unique)
   + population_online: PositiveInt = 0
+  + aliases: JSONField = []
 }
 
 class Regency {
   + name: CharField(100)
+  + aliases: JSONField = []
+  .. Meta ..
+  unique_together(province, name)
 }
 
 class PagePermission {
