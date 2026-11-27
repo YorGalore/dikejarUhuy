@@ -1,0 +1,135 @@
+name: test
+
+# Every claim that "the suite is green" in this repository was, until this workflow
+# existed, a human running `manage.py test` and typing the result into a markdown file.
+# That makes TDD unfalsifiable: a reviewer cannot tell whether the test or the code came
+# first. This workflow is what turns the claim into a gate.
+#
+# Two database jobs on purpose. The suite passes on SQLite, but SQLite silently ignores
+# many `ALTER TABLE` differences, so a migration that drops a unique constraint can pass
+# here and fail in production. The provenance work drops two of them.
+
+on:
+  # Every branch, not just master. A workflow that only runs on master and on pull
+  # requests gives no feedback while the work is being written: the first time a
+  # contributor learns the suite is broken is when they open the pull request, which is
+  # also the moment they are least willing to go back and fix it properly.
+  #
+  # The concurrency group below cancels superseded runs per ref, so pushing a work in
+  # progress branch does not queue up a backlog of doomed runs.
+  push:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (sqlite)
+    runs-on: ubuntu-latest
+    env:
+      # Not a secret: CI only needs the app to boot. Two constraints on this value, both
+      # enforced by env.get_secret_key and by Django's security.W009 check: it must differ
+      # from the development key published in the repository, and it must be long and
+      # varied enough that the deploy checks stay meaningful.
+      DJANGO_SECRET_KEY: ci-only-not-a-real-secret-9f3a2b7c4d8e1a6f0b5c9d2e7a4f8b1c
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+      # DEBUG on, deliberately: this is how every developer runs the suite, and the
+      # suite is written for that configuration. settings.py only applies the
+      # TLS-enforcing block when DEBUG is off, and that block sets
+      # SECURE_SSL_REDIRECT = True -- which answers every `self.client.get()` in the
+      # suite with a 301 instead of the page under test. Running the suite with DEBUG
+      # off produced 201 failures and 13 errors, none of them real defects.
+      #
+      # The deployment configuration is still checked below, by `check --deploy`,
+      # which is what that command exists for.
+      DJANGO_DEBUG: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Model and migration state agree
+        # Catches the most common review miss: a model edited without its migration.
+        # Fails loudly here rather than as a missing-column error in production.
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Django system checks
+        run: python manage.py check
+
+      - name: Deployment checks
+        # Must be silent, not merely non-fatal. The project derives SECURE_SSL_REDIRECT,
+        # HSTS, and the secure-cookie flags from DJANGO_BEHIND_TLS, so with the flag on
+        # and DEBUG off there is nothing left to warn about. A warning appearing here
+        # means a security setting was removed, which is exactly what this step is for.
+        #
+        # DEBUG=0 and BEHIND_TLS=1 are set here rather than at job level because the
+        # suite itself must run with DEBUG on. This step is the one place the
+        # deployment configuration is exercised.
+        env:
+          DJANGO_DEBUG: "0"
+          DJANGO_BEHIND_TLS: "1"
+        run: python manage.py check --deploy --fail-level WARNING
+
+      - name: Test suite
+        run: python manage.py test -v 2
+
+  test-postgres:
+    name: test (postgres 17)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: pantau
+          POSTGRES_USER: pantau
+          POSTGRES_PASSWORD: pantau-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DJANGO_SECRET_KEY: ci-only-not-a-real-secret-9f3a2b7c4d8e1a6f0b5c9d2e7a4f8b1c
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+      # Same reasoning as the sqlite job: the suite is written for DEBUG on, because
+      # that is how it is run locally. See the comment on the sqlite job's env block.
+      DJANGO_DEBUG: "1"
+      DATABASE_URL: postgres://pantau:pantau-ci-only@127.0.0.1:5432/pantau
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Confirm the suite is really running against Postgres
+        # Without this, a mistyped DATABASE_URL silently falls back to SQLite
+        # (env.database_config returns SQLite when the URL is empty) and the job proves
+        # nothing about the engine that production actually uses.
+        run: |
+          python - <<'PY'
+          import os, django
+          os.environ.setdefault("DJANGO_SETTINGS_MODULE", "pantau.settings")
+          django.setup()
+          from django.conf import settings
+          engine = settings.DATABASES["default"]["ENGINE"]
+          assert "postgresql" in engine, f"expected Postgres, got {engine}"
+          print("engine:", engine)
+          PY
+
+      - name: Test suite
+        run: python manage.py test -v 2

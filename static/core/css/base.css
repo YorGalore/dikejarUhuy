@@ -1216,6 +1216,198 @@ a:hover { color: #0A5C64; text-decoration: underline; }
   white-space: nowrap;
 }
 
+/* Panel bukti provenance (F-04). Hidup di dalam .feed-mention, yaitu kolom
+   kedua grid .feed-item, jadi lebarnya mengikuti kolom itu dan tidak boleh
+   memaksa lebar viewport. */
+.feed-provenance {
+  margin-top: 10px;
+  border: 1px solid var(--feed-line);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, .012);
+}
+
+.feed-provenance-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  color: var(--text-muted);
+  font: 600 10.5px 'IBM Plex Mono', monospace;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  cursor: pointer;
+  list-style: none;
+}
+
+.feed-provenance-summary::-webkit-details-marker {
+  display: none;
+}
+
+.feed-provenance-summary::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-left: 4px solid currentColor;
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+  transition: transform .15s ease;
+}
+
+.feed-provenance[open] > .feed-provenance-summary::before {
+  transform: rotate(90deg);
+}
+
+.feed-provenance-summary:focus-visible {
+  outline: 2px solid var(--feed-accent);
+  outline-offset: 1px;
+}
+
+.feed-provenance-summary-hint {
+  margin-left: auto;
+  color: var(--text-faint);
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.feed-provenance-body {
+  padding: 2px 10px 10px;
+  border-top: 1px dashed var(--feed-line);
+}
+
+.feed-provenance-list {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+}
+
+.feed-provenance-row {
+  display: grid;
+  grid-template-columns: minmax(96px, 132px) minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.feed-provenance-row dt {
+  color: var(--text-faint);
+  font: 600 9.5px 'IBM Plex Mono', monospace;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+.feed-provenance-row dd {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+}
+
+.feed-provenance-value {
+  color: var(--feed-ink);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.feed-provenance-value.is-missing {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.feed-provenance-note {
+  color: var(--text-faint);
+  font-size: 10px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.feed-provenance-url {
+  color: var(--feed-accent);
+  font: 400 10.5px 'IBM Plex Mono', monospace;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.feed-provenance-url.is-unlinked {
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.feed-provenance-models {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feed-provenance-model {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.feed-provenance-model-stage {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.feed-provenance-model-name {
+  min-width: 0;
+  color: var(--feed-ink);
+  font: 400 10.5px 'IBM Plex Mono', monospace;
+  overflow-wrap: anywhere;
+}
+
+.feed-provenance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--feed-line);
+}
+
+.feed-provenance-copy {
+  padding: 4px 9px;
+  border: 1px solid var(--feed-line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font: 600 9.5px 'IBM Plex Mono', monospace;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.feed-provenance-copy:hover {
+  color: var(--feed-ink);
+  border-color: var(--text-faint);
+}
+
+.feed-provenance-copy:focus-visible {
+  outline: 2px solid var(--feed-accent);
+  outline-offset: 1px;
+}
+
+.feed-provenance-copy-status {
+  color: var(--text-faint);
+  font-size: 10px;
+}
+
+@media (max-width: 760px) {
+  .feed-provenance-row {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}
+
 .feed-correction-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

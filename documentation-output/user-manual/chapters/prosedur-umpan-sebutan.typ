@@ -53,3 +53,33 @@ Umpan Sebutan (`/umpan/`) menampilkan daftar sebutan/mention media sosial dan be
 - *Memilih nilai sentimen di luar pilihan yang valid:* ditolak oleh server dengan pesan error, dan data mention tidak berubah.
 - *Menekan tombol "kembali" (back) setelah koreksi berhasil:* aman -- aplikasi menggunakan pola simpan-dan-muat-ulang sehingga tidak akan memicu pengiriman ulang data yang tidak disengaja (lihat Bab 5).
 - *Mengoreksi mention yang tidak ada (mis. tautan lama/rusak):* server menolak permintaan; Anda tidak perlu khawatir data lain ikut berubah.
+
+== Membaca panel bukti dan asal data
+
+*Tujuan.* Menelusuri asal sebuah sebutan sebelum memakainya dalam laporan -- dari platform mana ia diambil, kapan, dari URL apa, dan model apa yang memberi label.
+
+*Peran yang berlaku.* Seluruh peran yang dapat membuka Umpan Sebutan.
+
+*Prasyarat.* Anda berada di halaman Umpan Sebutan.
+
+*Langkah-langkah.*
+1. Pada sebuah baris mention, klik *Bukti & asal data* untuk membuka panelnya.
+2. Baca enam komponen yang diminta proposal: *Sumber*, *Waktu koleksi*, *URL asli*, *Ringkasan payload*, *Checksum*, dan *Model analisis*.
+3. Bila muncul baris *Lokasi*, periksa angka keyakinannya (lihat di bawah).
+4. Untuk menyalin seluruh isi panel sebagai teks, klik *Salin bukti sebagai teks*.
+
+*Hasil yang diharapkan.* Panel terbuka dan menampilkan nilai sebenarnya, termasuk nilai yang tidak tersedia.
+
+*Cara membaca nilai yang tidak tersedia.* Panel ini tidak pernah mengisi kekosongan dengan tebakan. Tiga nilai yang sering muncul:
+
+- *"Tidak tercatat"* pada Waktu koleksi berarti sebutan itu dikoleksi sebelum metadata waktu pengambilan disimpan. Waktu tayang yang terlihat di tabel bukan waktu koleksi, dan keduanya tidak boleh dipertukarkan.
+- *"Tidak tersimpan"* pada Muatan mentah berarti byte aslinya tidak pernah disimpan, dan sumbernya sudah tidak menyajikan byte yang sama. Yang hilang tidak bisa dibuat ulang tanpa mengarang.
+- *"Belum dihitung"* pada Checksum adalah akibat langsung dari poin sebelumnya: tanpa muatan mentah, sidik jari SHA-256 tidak punya bahan.
+
+*Tentang baris Lokasi.* Baris ini hanya muncul bila sistem benar-benar menurunkan lokasi dari teks sebutan. Bila tidak muncul, artinya lokasi belum pernah dianalisis untuk sebutan itu -- bukan berarti lokasinya tidak ada. Angka keyakinan bergerak dari 0 sampai 1 dan disertai satu kalimat yang menjelaskan dasarnya, misalnya *"Teks menyebut 5 kabupaten/kota; ini yang paling sering muncul (9 dari 11 sebutan, 82%)"*. Kalimat itu bisa Anda cocokkan sendiri dengan isi postingannya.
+
+*Perubahan status.* Tidak ada. Panel ini murni baca.
+
+*Pemecahan masalah.*
+- *Baris Lokasi tidak muncul padahal teks menyebut nama daerah:* nama daerah harus terdaftar sebagai `Province`/`Regency`, atau tercantum sebagai alias pada baris wilayah itu. Singkatan seperti "DIY" atau "KP" hanya dikenali bila sudah didaftarkan sebagai alias oleh admin tenant.
+- *Nilai keyakinan rendah padahal nama daerahnya jelas:* teksnya menyebut beberapa kabupaten/kota sekaligus, sehingga sistem tidak bisa memastikan yang mana subjeknya. Ini disengaja -- lebih baik angka rendah yang jujur daripada angka tinggi yang salah.

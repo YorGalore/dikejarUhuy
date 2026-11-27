@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 from django.contrib import messages
 from django.contrib.auth.decorators import login_not_required, login_required
 from django.core.paginator import Paginator
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.http import Http404, HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -27,8 +27,8 @@ from . import (
 from .metrics import EvidenceRef, resolve_evidence
 from .models import (
     ActorSentimentAssessment, AttributionTarget, BrowserPushSubscription, DailyBrief,
-    DailyBriefIssue, Issue, IssueMergeHistory, LabelCorrection, Mention, PoliticalIssue,
-    ResponseAction,
+    DailyBriefIssue, Issue, IssueMergeHistory, LabelCorrection, Mention,
+    MentionRawPayload, PoliticalIssue, ResponseAction,
 )
 
 
@@ -149,8 +149,28 @@ def feed(request):
     """
     project = get_active_project(request)
     mentions = scope_to_tenant(
-        Mention.objects.select_related("platform", "author", "parent")
+        # `province`/`regency` are joined because the evidence panel renders the
+        # location row when it exists. Without the join, a page of 25 located mentions
+        # costs up to 50 extra queries — one for the regency, one for its province —
+        # for two short strings each.
+        Mention.objects.select_related(
+            "platform", "author", "parent", "province", "regency"
+        )
         .prefetch_related(
+            # The payload row is needed for the evidence panel, but the `payload` column
+            # is not: a portal article is ~100 KB and the feed renders 25 rows.
+            # `select_related("raw_payload")` would pull all of it on every page view;
+            # `Prefetch` with `.only()` keeps the join and drops the column.
+            #
+            # `mention_id` must stay in `.only()` so the prefetch can attach each row to
+            # its parent. The panel renders `byte_size` and `captured_at`; selecting them
+            # here is what keeps it from issuing one extra query per mention.
+            Prefetch(
+                "raw_payload",
+                queryset=MentionRawPayload.objects.only(
+                    "mention_id", "checksum", "byte_size", "captured_at"
+                ),
+            ),
             "actor_sentiments__actor", "attributions__target", "drivers__driver"
         ),
         request,

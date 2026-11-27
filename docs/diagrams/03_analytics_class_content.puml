@@ -55,7 +55,10 @@ class Author {
 
 class Mention {
   + author_handle: CharField
-  + external_id: CharField(unique, null)
+  + external_id: CharField(null)
+  + source_identity: CharField(null)
+  + collected_at: DateTime(null)
+  + collector: CharField
   + content_snippet: TextField
   + theme: CharField
   + sentiment: Choice(pos, neu, neg)
@@ -67,9 +70,14 @@ class Mention {
   + engagement_count: PositiveInt
   + reach_estimate: PositiveInt
   + is_political: Boolean [indexed]
-  + source_url: URLField(unique, null)
+  + source_url: URLField(null)
   + matched_keyword: CharField
   + is_scraped: Boolean
+  + location_confidence: Float(null)
+  + location_source: Choice(explicit, inferred, manual)
+  + location_note: CharField
+  .. Meta ..
+  unique(project, source_identity) where source_identity IS NOT NULL
 }
 
 class LabelCorrection {

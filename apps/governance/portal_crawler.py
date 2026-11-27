@@ -200,15 +200,28 @@ def _strip_html(value):
 
 
 def _parse_date(value):
+    """Return the publication time, or `None` when the source did not state one.
+
+    Returning `timezone.now()` here — as this function used to — made the row's
+    identity depend on when the collection ran. Since `source_identity` hashes
+    `posted_at`, an article with no stated date got a different identity on every
+    scan, so deduplication failed silently and the same article accumulated once per
+    collection. That is exactly what happened to the kominfo Kulon Progo article on
+    21 October 2026: two rows, identical URL and body, different `posted_at`.
+
+    `None` is the honest answer: the source did not say. Ingestion fills a value for
+    display purposes, but it does so *after* the identity is computed from this `None`,
+    so repeated scans agree.
+    """
     if not value:
-        return timezone.now()
+        return None
     try:
         parsed = parsedate_to_datetime(value)
     except (TypeError, ValueError):
         try:
             parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except (TypeError, ValueError):
-            return timezone.now()
+            return None
     if timezone.is_naive(parsed):
         parsed = timezone.make_aware(parsed, timezone.get_default_timezone())
     return parsed
@@ -248,6 +261,11 @@ def parse_rss(raw):
                 or _child_text(node, "published")
                 or _child_text(node, "updated")
             ),
+            # This entry's own XML, captured where the node is still in hand. Setting it
+            # in `crawl()` instead does not work: an RSS listing already carries `body`,
+            # so `crawl()`'s "fetch the article if body is missing" branch never runs,
+            # and the payload was silently empty for every RSS-sourced mention.
+            "_raw": ET.tostring(node, encoding="unicode"),
         })
     return items[:MAX_DISCOVERED]
 
@@ -312,7 +330,12 @@ def parse_listing(raw, base_url, content_type=""):
         seen.add(canonical)
         items.append({
             "title": title, "link": canonical, "description": "", "body": "",
-            "posted_at": timezone.now(),
+            # A listing page states no publication date for its links. `crawl()` fills
+            # this in from the article if the article states one, and leaves `None` if
+            # it does not. Substituting `timezone.now()` here would make the identity of
+            # an undated article change on every scan, since `source_identity` hashes
+            # `posted_at` — the same defect that duplicated the kominfo article.
+            "posted_at": None,
         })
     return items[:MAX_DISCOVERED]
 
@@ -453,8 +476,16 @@ def crawl(domain, keywords):
         keyword = _matched_keyword(item, keywords)
         if not keyword:
             continue
+        # The provider's raw bytes for this article, taken from whichever response
+        # actually contained this article's text: the article fetch when one happens,
+        # otherwise whatever the discovery response carried.
+        #
+        # Deliberately not defaulted to `""`. An empty payload would still produce a
+        # valid-looking SHA-256 (the digest of the empty string), and a checksum that
+        # verifies perfectly over nothing is worse than no checksum at all.
         if not item.get("body") and _robots_allows(link):
             article_raw, article_type, _article_url = _get(link)
+            item["_raw"] = article_raw
             details = parse_article(article_raw, article_type)
             for key in ("title", "description", "body", "posted_at"):
                 if details.get(key):

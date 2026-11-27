@@ -1,5 +1,10 @@
 """Ingestion & normalization (§4.4, FR-3.2/3.3): persist normalized crawler items
-as Mention rows, deduplicated by external_id and linked to a normalized Author.
+as Mention rows, deduplicated per project and linked to a normalized Author.
+
+Deduplication is keyed on `(project, source_identity)` rather than on `external_id`
+alone. A globally unique external id meant the second tenant to see the same post was
+silently denied its own row: `get_or_create` found the first tenant's row and returned
+it, so the second scan reported zero new mentions with nothing raised or logged.
 
 Interim sentiment/emotion come from the lexicon scorer in `scraping` until the
 NLP Analytics service lands (Workstream C); the classifier is swappable behind
@@ -8,10 +13,13 @@ this boundary.
 import logging
 
 from django.db import transaction
+from django.utils import timezone
 
-from apps.analytics import actors, attribution, comment_intel, drivers, taxonomy
+from apps.analytics import actors, attribution, comment_intel, drivers, location, taxonomy
+from apps.analytics.identity import source_identity_for
 from apps.analytics.models import Author, Mention
 from apps.analytics.nlp import default_pipeline
+from apps.analytics.payloads import store_payload
 
 logger = logging.getLogger(__name__)
 
@@ -35,13 +43,49 @@ def ingest_items(project, platform, items):
     attributor = attribution.default_pipeline()
     driver_pipeline = drivers.default_pipeline()
     comment_pipeline = comment_intel.default_pipeline()
+    # Built once per batch: re-reading every province and regency per mention would
+    # turn 5.785 rows into 5.785 table scans.
+    location_matcher = location.Matcher()
     for item in items:
         external_id = item.get("external_id")
-        if external_id and Mention.objects.filter(external_id=external_id).exists():
+        # The snippet is what gets stored, so it is what gets hashed. Hashing the full
+        # `content` here would produce an identity the backfill migration could never
+        # reproduce for any post over 500 characters.
+        content = item.get("content", "") or ""
+        snippet = content[:500]
+        # The provider's stated time, or `None`. The identity is hashed from this value
+        # so that re-ingesting an item with no timestamp produces the same identity
+        # instead of a new one every time. A display value is substituted afterwards.
+        posted_at = item.get("posted_at")
+        identity = source_identity_for(
+            external_id=external_id,
+            platform_slug=platform.slug,
+            author_handle=(item.get("author") or "").strip() or "tidak_dikenal",
+            posted_at=posted_at,
+            content_snippet=snippet,
+        )
+        # Scoped to the project: the same post seen by two tenants is two rows, not a
+        # duplicate. A global check here is what caused F-03.
+        existing = Mention.objects.filter(
+            project=project, source_identity=identity
+        ).first()
+        if existing is not None:
             duplicates += 1
+            # A row collected before `0026` has no payload even though the provider is
+            # still serving the same item. Fill it in once, and never overwrite: the
+            # stored `captured_at` and `checksum` record when PANTAU first held these
+            # bytes, and restating that with a later capture would misdate the evidence.
+            if not existing.payload_checksum:
+                raw_item = item.get("_raw")
+                if raw_item:
+                    try:
+                        store_payload(existing, raw_item)
+                    except ValueError as exc:
+                        logger.warning(
+                            "Payload untuk mention %s ditolak: %s", existing.pk, exc
+                        )
             continue
 
-        content = item.get("content", "") or ""
         result = classifier.classify(content)
         author = _author_for(platform, item.get("author"))
         parent = None
@@ -54,15 +98,22 @@ def ingest_items(project, platform, items):
             project=project,
             platform=platform,
             external_id=external_id,
+            source_identity=identity,
+            # The moment PANTAU fetched this row — not when it was published.
+            collected_at=timezone.now(),
+            collector=platform.method or "",
             author=author,
             author_handle=author.handle,
-            content_snippet=content[:500],
+            content_snippet=snippet,
             sentiment=result.sentiment,
             sentiment_confidence=result.confidence,
             sentiment_model=result.model_version,
             emotion=result.emotions[0] if result.emotions else Mention.EMOTION_TRUST,
             emotion_labels=result.emotions,
-            posted_at=item.get("posted_at") or _now(),
+            # Display value only: the identity above was hashed from the provider's
+            # value, which may be `None`. The column is non-null, so a fallback is
+            # supplied here rather than before hashing.
+            posted_at=posted_at or _now(),
             engagement_count=item.get("engagement_count", 0) or 0,
             reach_estimate=item.get("reach", 0) or 0,
             source_url=item.get("url") or None,
@@ -74,10 +125,23 @@ def ingest_items(project, platform, items):
                 (item.get("engagement") or {}).get("comments", 0) or 0
             ),
         )
+        # Store the provider's raw item before any enrichment. Enrichment below can
+        # fail and is allowed to; the payload must not be conditional on it, because a
+        # mention whose payload is missing is exactly the row the evidence panel cannot
+        # defend. `_raw` is popped so it never reaches the database as part of a model
+        # field, and its absence (older callers, fixtures) is not an error.
+        raw_item = item.get("_raw")
+        if raw_item:
+            try:
+                store_payload(mention, raw_item)
+            except ValueError as exc:
+                # Rejected payload: empty, or over the size ceiling. Losing the payload
+                # is bad; losing the mention because of it is worse, and the panel will
+                # honestly report "Belum dihitung" for this row.
+                logger.warning("Payload untuk mention %s ditolak: %s", mention.pk, exc)
         # Auto-assign to the Issue Taxonomy where the content confidently matches;
         # anything unmatched surfaces in the manual review queue (FR-3A.2/3A.3).
-        taxonomy.auto_label(mention)
-        # Apply only tenant-configured public/organizational actor rules, plus
+        taxonomy.auto_label(mention)        # Apply only tenant-configured public/organizational actor rules, plus
         # configured government-program rules, while the mention is ingested.
         actors.tag_mention(mention)
         actors.tag_program(mention)
@@ -98,6 +162,13 @@ def ingest_items(project, platform, items):
             comment_intel.enrich(mention, pipeline=comment_pipeline)
         except Exception:
             logger.exception("Comment enrichment failed for mention %s", mention.pk)
+        # Location last: it is the only stage whose output is read as a fact rather
+        # than a judgement, so it runs after every stage that might rewrite the text.
+        # A mention that lands without a location is recoverable by a later pass.
+        try:
+            location.enrich(mention, matcher=location_matcher)
+        except Exception:
+            logger.exception("Location derivation failed for mention %s", mention.pk)
         created += 1
     return {"created": created, "duplicates": duplicates}
 

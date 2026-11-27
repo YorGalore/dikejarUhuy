@@ -1521,7 +1521,14 @@ def laporan_summary(project, days=30, start_date=None, end_date=None):
     taxonomy_coverage_pct = round((labeled_count / total_mentions) * 100) if total_mentions else 0
     avg_confidence = qs.aggregate(value=Avg("sentiment_confidence"))["value"] or 0
     manual_count = qs.filter(sentiment_model="manual").count()
-    collected_count = qs.filter(is_scraped=True).count()
+    # "Collected" means a row whose collection time was recorded, not a row some
+    # earlier design flagged with `is_scraped`. That flag was never maintained: for the
+    # entire pre-0025 corpus it is FALSE, so using it here reported that zero mentions
+    # had ever been collected — and, because `seeded_count` is derived from this, that
+    # all 5.780 rows were fixtures. `collected_at` is written at the moment a row is
+    # fetched, and it is the same fact the evidence panel shows, so the report and the
+    # panel can no longer disagree.
+    collected_count = qs.filter(collected_at__isnull=False).count()
     seeded_count = total_mentions - collected_count
     post_qs = qs.filter(content_type=Mention.CONTENT_POST)
     comment_qs = qs.filter(content_type=Mention.CONTENT_COMMENT)

@@ -17,23 +17,45 @@ PLATFORMS = [
 ]
 
 PROVINCES = [
-    ("DKI Jakarta", 9_000_000),
-    ("Jawa Barat", 11_000_000),
-    ("Jawa Tengah", 8_500_000),
-    ("Jawa Timur", 9_800_000),
-    ("Banten", 3_200_000),
-    ("Sumatera Utara", 3_600_000),
-    ("Sulawesi Selatan", 2_500_000),
-    ("Kalimantan Timur", 1_900_000),
-    ("Maluku", 420_000),
-    ("Papua", 690_000),
-    ("Sulawesi Tengah", 780_000),
-    ("Nusa Tenggara Timur", 810_000),
+    ("DKI Jakarta", 9_000_000, ["Jakarta", "DKI"]),
+    ("Jawa Barat", 11_000_000, ["Jabar"]),
+    ("Jawa Tengah", 8_500_000, ["Jateng"]),
+    ("Jawa Timur", 9_800_000, ["Jatim"]),
+    ("Banten", 3_200_000, []),
+    ("Sumatera Utara", 3_600_000, ["Sumut"]),
+    ("Sulawesi Selatan", 2_500_000, ["Sulsel"]),
+    ("Kalimantan Timur", 1_900_000, ["Kaltim"]),
+    ("Maluku", 420_000, []),
+    ("Papua", 690_000, []),
+    ("Sulawesi Tengah", 780_000, ["Sulteng"]),
+    ("Nusa Tenggara Timur", 810_000, ["NTT"]),
+    ("DI Yogyakarta", 2_800_000, ["DIY", "Yogyakarta", "Jogja", "Yogya"]),
 ]
 
+# Aliases are what people actually type. "KP" for Kulon Progo is a convention the
+# tenant knows; no rule in `analytics.location` could derive it, which is why the
+# column exists instead of a constant in the matcher.
 REGENCIES = {
-    "Maluku": ["Kota Ambon", "Maluku Tengah", "Kota Tual", "Buru", "Seram Bagian Barat"],
-    "Papua": ["Kota Jayapura", "Jayapura", "Mimika", "Nabire"],
+    "Maluku": {
+        "Kota Ambon": ["Ambon"],
+        "Maluku Tengah": ["Malteng"],
+        "Kota Tual": ["Tual"],
+        "Buru": [],
+        "Seram Bagian Barat": ["Seram Barat"],
+    },
+    "Papua": {
+        "Kota Jayapura": ["Jayapura Kota"],
+        "Jayapura": [],
+        "Mimika": [],
+        "Nabire": [],
+    },
+    "DI Yogyakarta": {
+        "Kulon Progo": ["KP", "Kulonprogo"],
+        "Bantul": [],
+        "Gunungkidul": ["Gunung Kidul"],
+        "Sleman": [],
+        "Kota Yogyakarta": ["Kota Jogja", "Yogyakarta Kota"],
+    },
 }
 
 
@@ -52,12 +74,20 @@ def seed_core():
             },
         )
 
-    for name, population_online in PROVINCES:
+    for name, population_online, aliases in PROVINCES:
         province, _ = Province.objects.get_or_create(
             name=name, defaults={"population_online": population_online}
         )
-        for regency_name in REGENCIES.get(name, []):
-            Regency.objects.get_or_create(province=province, name=regency_name)
+        if aliases and not province.aliases:
+            province.aliases = aliases
+            province.save(update_fields=["aliases"])
+        for regency_name, regency_aliases in REGENCIES.get(name, {}).items():
+            regency, _ = Regency.objects.get_or_create(
+                province=province, name=regency_name
+            )
+            if regency_aliases and not regency.aliases:
+                regency.aliases = regency_aliases
+                regency.save(update_fields=["aliases"])
 
     User = get_user_model()
     demo_user, created = User.objects.get_or_create(

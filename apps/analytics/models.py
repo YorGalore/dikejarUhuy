@@ -85,6 +85,16 @@ class Mention(models.Model):
         (STANCE_NEUTRAL, "Netral"),
     ]
 
+    # F-07. How the location was arrived at.
+    LOCATION_EXPLICIT = "explicit"
+    LOCATION_INFERRED = "inferred"
+    LOCATION_MANUAL = "manual"
+    LOCATION_SOURCE_CHOICES = [
+        (LOCATION_EXPLICIT, "Dinyatakan dalam teks"),
+        (LOCATION_INFERRED, "Disimpulkan dari konteks"),
+        (LOCATION_MANUAL, "Ditetapkan analis"),
+    ]
+
     SENTIMENT_POSITIVE = "positive"
     SENTIMENT_NEUTRAL = "neutral"
     SENTIMENT_NEGATIVE = "negative"
@@ -126,7 +136,7 @@ class Mention(models.Model):
     author = models.ForeignKey(
         "Author", on_delete=models.SET_NULL, null=True, blank=True, related_name="mentions"
     )
-    external_id = models.CharField(max_length=64, unique=True, null=True, blank=True)
+    external_id = models.CharField(max_length=64, null=True, blank=True)
     content_snippet = models.TextField()
     theme = models.CharField(max_length=100, blank=True)
     sentiment = models.CharField(max_length=20, choices=SENTIMENT_CHOICES)
@@ -144,9 +154,61 @@ class Mention(models.Model):
     issue = models.ForeignKey(
         PoliticalIssue, on_delete=models.SET_NULL, null=True, blank=True, related_name="mentions"
     )
-    source_url = models.URLField(max_length=500, null=True, blank=True, unique=True)
+    source_url = models.URLField(max_length=500, null=True, blank=True)
     matched_keyword = models.CharField(max_length=150, blank=True)
     is_scraped = models.BooleanField(default=False)
+
+    # --- Provenance (F-01) -------------------------------------------------------
+    # Derived, not observed. For rows without an external_id this value is computed
+    # from the row's own columns by `analytics.identity.source_identity_for`; it is
+    # fit for deduplication and must not be presented as "the identity the platform
+    # gave us", because for those rows the platform never gave us one. The `ext:` and
+    # `hash:` prefixes make the origin readable without a lookup table.
+    #
+    # Nullable rather than blank-with-empty-string: this column is part of a unique
+    # constraint, and `''` would collide. Two demo mentions in one project would make
+    # the second insert raise IntegrityError. NULL keeps such rows outside the index.
+    source_identity = models.CharField(max_length=80, null=True, blank=True)
+
+    # When PANTAU fetched the mention — not when it was published. NULL means "never
+    # recorded", which is the honest value for the entire pre-0025 corpus: that
+    # metadata was not stored, so it cannot be recovered. Deliberately NOT backfilled
+    # from posted_at; the two are different facts, and substituting one for the other
+    # produces a provenance record a reader cannot tell from a real one.
+    collected_at = models.DateTimeField(null=True, blank=True)
+
+    # Which collector produced the row ("apify" / "internal"). `''` means unknown.
+    # A fixture loader may set a distinct value here so that demo rows are visibly
+    # demo in the evidence panel rather than indistinguishable from collected ones.
+    collector = models.CharField(max_length=50, blank=True)
+
+    # Copy of `MentionRawPayload.checksum`, so the feed can render a fingerprint
+    # without joining to the table that holds the large payload column. `''` means
+    # "no payload captured", which is the honest value for every row written before
+    # `0026`. The copy is never the source of truth: only the value in the payload
+    # table can be recomputed from stored bytes, so that is the one to trust if the
+    # two ever disagree.
+    payload_checksum = models.CharField(max_length=64, blank=True)
+
+    # F-07. How the location above was arrived at, and how strongly.
+    #
+    # Nullable rather than 0.0: "never analysed" and "analysed, found nothing" are
+    # different facts, and averaging the first as zero would drag every location
+    # statistic toward the wrong answer. Same reasoning as `toxicity_score`.
+    #
+    # `location_source` is a closed set, not free text: the panel renders it to a
+    # reader, and an open field would eventually hold something nobody can interpret.
+    # Empty string means "no derivation ran", which is the honest value for the
+    # entire corpus collected before this stage existed.
+    location_confidence = models.FloatField(null=True, blank=True)
+    location_source = models.CharField(
+        max_length=20, choices=LOCATION_SOURCE_CHOICES, blank=True
+    )
+    # Why the matcher chose this place, in words a reader can check against the post.
+    # A bare score invites "0,8 means what?", and the panel exists to answer exactly
+    # that kind of question. Empty when nothing was derived.
+    location_note = models.CharField(max_length=255, blank=True)
+
     content_type = models.CharField(
         max_length=20, choices=CONTENT_CHOICES, default=CONTENT_POST
     )
@@ -186,6 +248,20 @@ class Mention(models.Model):
                 fields=["content_type"], name="analytics_m_content_6bf398_idx"
             ),
         ]
+        constraints = [
+            # Deduplication is per project, not global: two tenants monitoring the
+            # same outlet must each get their own row for the same article (F-03).
+            #
+            # Conditional on `source_identity IS NOT NULL` because rows without a
+            # usable identity must be allowed to coexist. Without the condition, two
+            # demo mentions in one project would violate the constraint the moment
+            # neither had an identity — which is exactly what the seeders produce.
+            models.UniqueConstraint(
+                fields=["project", "source_identity"],
+                condition=models.Q(source_identity__isnull=False),
+                name="uniq_mention_project_source_identity",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.author_handle} ({self.platform.slug}, {self.sentiment})"
@@ -196,6 +272,88 @@ class Mention(models.Model):
         if not self.source_url:
             return False
         return urlsplit(self.source_url).hostname != "demo.pantau.local"
+
+    @property
+    def analysis_models(self):
+        """Which analysis models actually produced this row, per stage.
+
+        A dashboard that shows a sentiment label without saying which model
+        produced it asks the reader to trust an unattributed number. This
+        property collects the provenance already stored on the row so the
+        evidence panel can name it. It deliberately reads only relations the
+        feed already prefetches (`attributions`, `drivers`), so rendering a
+        page of mentions costs no extra queries.
+
+        Returns a list of `{"stage", "model"}` dicts in pipeline order, skipping
+        stages that recorded no model. An empty list means no stage ran.
+        """
+        stages = []
+
+        def collect(stage, candidates):
+            unique = []
+            for candidate in candidates:
+                value = (candidate or "").strip()
+                if value and value not in unique:
+                    unique.append(value)
+            if unique:
+                stages.append({"stage": stage, "model": ", ".join(unique)})
+
+        collect("Sentimen", [self.sentiment_model])
+        collect("Sasaran kritik", [row.model for row in self.attributions.all()])
+        collect("Alasan keluhan", [row.model for row in self.drivers.all()])
+        collect("Analisis komentar", [self.comment_intel_model])
+        return stages
+
+
+class MentionRawPayload(models.Model):
+    """The bytes the provider actually sent for one mention (F-02, §3.5).
+
+    Kept in its own table, not as a column on `Mention`, for one measured reason: the
+    feed reads 25 mentions per page and would otherwise pull this table's large
+    `payload` column on every page view. A separate table costs one join, and that join
+    can be avoided entirely on pages that do not open the evidence panel.
+
+    The payload is deliberately the provider's own item, not our normalised record.
+    A checksum over normalised data proves that our parser is deterministic — it says
+    nothing about what the provider sent, which is the claim the panel makes.
+    """
+
+    mention = models.OneToOneField(
+        Mention, on_delete=models.CASCADE, related_name="raw_payload"
+    )
+    payload = models.TextField()
+    # SHA-256 hex of the stored `payload`, computed after writing. Named in
+    # `payloads.CHECKSUM_ALGORITHM` so a later reader can tell which function produced
+    # it. Never computed over the in-memory string: only the stored bytes are evidence.
+    checksum = models.CharField(max_length=64)
+    byte_size = models.PositiveIntegerField(default=0)
+    # When PANTAU captured this payload. Distinct from `Mention.posted_at`, which is
+    # when the content was published, and from `Mention.collected_at`, which is when the
+    # mention row was written. The three can legitimately differ by days.
+    captured_at = models.DateTimeField()
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["captured_at"]),
+        ]
+
+    def __str__(self):
+        return f"payload {self.byte_size}B for mention {self.mention_id}"
+
+    def recompute_checksum(self):
+        """Return the checksum of the payload as currently stored.
+
+        The panel shows `checksum`; this method is what lets a test — or a person
+        auditing the database — confirm the two still agree. A stored checksum that
+        nobody ever recomputes is decoration.
+        """
+        import hashlib
+
+        return hashlib.sha256(self.payload.encode("utf-8")).hexdigest()
+
+    @property
+    def is_intact(self):
+        return self.recompute_checksum() == self.checksum
 
 
 class LabelCorrection(models.Model):
