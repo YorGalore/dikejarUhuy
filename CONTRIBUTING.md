@@ -14,8 +14,24 @@ request gate.
 
 ## Branches
 
-All work lands on `master` through a pull request. `master` is protected: one approval
-and a green CI run are required, and direct pushes are refused.
+Work reaches `master` in two steps: a feature branch merges into `staging`, and `staging`
+merges into `master`. `master` never receives directly from a feature branch.
+
+```
+branch fitur --PR--> staging --PR rilis--> master
+```
+
+`staging` is a real integration branch, not just an environment pointer: it is where work
+from different feature branches is combined and proven together before a release. `master`
+is the version that gets demonstrated, so it only ever moves forward from a `staging` that
+is already green. A workflow, `.github/workflows/branch-flow.yml`, refuses any pull request
+into `master` whose source is not `staging`.
+
+The intent is that `master` and `staging` both require one approval and a green CI run,
+and that direct pushes are refused. **GitHub-level branch protection is not yet switched
+on:** it needs repository admin rights, which no team member currently holds. Until the
+repo owner enables it, those rules are enforced by review and by the `branch-flow`
+workflow — not by the server refusing a direct push. Tracked in issue #2.
 
 ### Naming
 
@@ -34,6 +50,7 @@ Supporting branches that are not part of the product scope:
 
 | Branch | Purpose |
 |---|---|
+| `staging` | Integration branch. Every feature branch merges here first; `master` only receives from here. |
 | `chore/ci-pipeline` | CI workflow |
 | `chore/repo-hygiene` | Ignore rules, this file, PR template |
 | `docs/revisi-proposal` | Proposal revisions and planning documents |
@@ -57,9 +74,11 @@ three-feature branch was not split, and the answer should not be improvised.
 
 ### Rules
 
-1. **Always branch from an up-to-date `master`.**
+1. **Always branch from an up-to-date `staging`.** Feature work integrates on `staging`;
+   branching from `master` starts a branch that is already behind the work it must combine
+   with.
    ```bash
-   git switch master
+   git switch staging
    git pull
    git switch -c feat/provenance-identity
    ```
