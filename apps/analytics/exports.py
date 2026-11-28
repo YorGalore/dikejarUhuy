@@ -21,6 +21,15 @@ COLUMNS = [
     ("matched_keyword", "matched_keyword"),
     ("source_url", "source_url"),
     ("content_snippet", "content"),
+    # F-08: provenance travels with the file. These four are columns on Mention
+    # (not joins), so the batched values() query already carries them and the
+    # export stays at one query per batch. A row collected before this stage
+    # existed has empty collector/collected_at/checksum, and that empty cell is
+    # the honest value — the reader must not mistake it for a real one.
+    ("collector", "collector"),
+    ("collected_at", "collected_at"),
+    ("payload_checksum", "payload_checksum"),
+    ("source_identity", "source_identity"),
 ]
 HEADERS = [label for _field, label in COLUMNS]
 _FIELDS = [field for field, _label in COLUMNS]

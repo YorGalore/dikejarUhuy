@@ -52,7 +52,9 @@
 1. Buka halaman *Laporan* (`/laporan/`).
 2. Klik tombol *Unduh Data (CSV)* atau *Unduh Data (XLSX)*.
 
-*Hasil yang diharapkan.* Berkas terunduh langsung (bukan berupa halaman HTML) berisi seluruh baris data mention tenant Anda, dengan kolom: `mention_id, platform, author, sentiment, emotion, posted_at, engagement, matched_keyword, source_url, content`.
+*Hasil yang diharapkan.* Berkas terunduh langsung (bukan berupa halaman HTML) berisi seluruh baris data mention tenant Anda, dengan kolom: `mention_id, platform, author, sentiment, emotion, posted_at, engagement, matched_keyword, source_url, content, collector, collected_at, payload_checksum, source_identity`.
+
+Empat kolom terakhir membawa bukti asal-usul ke dalam berkas: `collector` (jalur yang mengumpulkan baris), `collected_at` (kapan dikoleksi), `payload_checksum` (sidik jari muatan mentah yang tersimpan), dan `source_identity` (identitas baris di dalam proyeknya). Untuk baris lama yang dikoleksi sebelum bukti ini ada, selnya **kosong** — itu nilai yang jujur, bukan tanda data rusak.
 
 *Perubahan status.* Tidak ada; ini murni pengambilan data baca.
 
