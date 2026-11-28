@@ -1,0 +1,49 @@
+name: pantau-test
+
+# A throwaway Postgres for running the test suite against the engine production uses.
+#
+# Why this file exists separately from docker-compose.yml: SQLite silently ignores many
+# `ALTER TABLE` differences, so a migration that drops a unique constraint can pass on
+# SQLite and fail on Postgres. The provenance work drops two global uniques from
+# Mention. Testing that on SQLite would prove nothing.
+#
+# The production compose file deliberately has NO port mapping on its db service --
+# the database is reachable only from inside the compose network. That is the right
+# default and this file must not change it. Instead, this is a second, disposable
+# instance on its own port and its own volume.
+#
+#   docker compose -f docker-compose.test.yml up -d
+#   DATABASE_URL=postgres://pantau:test-only-not-a-secret@127.0.0.1:5433/pantau \
+#     python manage.py test
+#   docker compose -f docker-compose.test.yml down -v
+#
+# Port 5433, not 5432: a developer machine frequently already has a Postgres on 5432
+# (this one does), and `docker compose up` would fail with a port-binding error that
+# says nothing about which container owns it.
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: pantau
+      POSTGRES_USER: pantau
+      # Test-only. This database holds nothing but fixtures created by the test run and
+      # is destroyed by `down -v`, so it must never be reused as a real password.
+      POSTGRES_PASSWORD: test-only-not-a-secret
+    ports:
+      - "127.0.0.1:5433:5432"
+    # tmpfs, not a named volume: the contents are worthless after the run, and a named
+    # volume is how a stale schema survives across branches and produces a failure that
+    # cannot be reproduced. Bound to 127.0.0.1 so the port is not reachable from the
+    # network at all.
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      # pg_isready, not a port check: Postgres listens on the socket before it is ready
+      # to answer queries, and `manage.py test` would race the first CREATE DATABASE.
+      test: ["CMD-SHELL", "pg_isready -U pantau -d pantau"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    # A test database is not precious. Do not restart it and quietly accumulate state.
+    restart: "no"

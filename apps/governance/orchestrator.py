@@ -2,6 +2,7 @@
 across enabled Apify platforms, ingests the results, and records each cycle in a
 CollectionRun ledger with overlap-skip and a per-run cost estimate.
 """
+import logging
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.utils import timezone
@@ -9,6 +10,21 @@ from django.utils import timezone
 from . import apify_crawler, comment_crawler
 from .ingestion import ingest_items
 from .models import CollectionRun, MonitoredDomain, MonitoringKeyword, PlatformIntegration
+
+logger = logging.getLogger(__name__)
+
+# F-06. How long a `running` row is believed before it is treated as abandoned.
+#
+# This is the same class of number as the scheduler's `JOB_LEASE_MINUTES`, and it is
+# deliberately larger: the job lease is taken before the handler runs, so it has to
+# outlast the collection by definition. If this ceiling were shorter, a healthy slow
+# run would be reclaimed while it was still working and the source would collect
+# twice at once.
+#
+# Thirty minutes is roughly seven times the four-minute budget in docker-compose.yml.
+# The asymmetry is on purpose: recovering too late costs one delayed cycle, while
+# recovering too early costs a duplicate Apify bill and two writers on one source.
+COLLECTION_LEASE_MINUTES = 30
 
 # Indicative pay-per-1000-result pricing (USD), doc Appendix A. Re-verify before
 # locking budgets — used only for the usage/cost estimate.
@@ -42,6 +58,54 @@ def _is_overlapping(project, source):
     ).exists()
 
 
+def _reclaim_abandoned_runs(project, source, now=None):
+    """Close `running` rows whose worker is gone, so the source can collect again.
+
+    Why this exists
+    ---------------
+    `_is_overlapping` reads `status == running`. Nothing ever wrote `failed` for a
+    process that was killed rather than raised — the exception handler only runs if
+    the interpreter survives long enough to run it. So one `kill -9`, one OOM kill,
+    one container eviction, and that source is dead permanently: every later cycle
+    finds the stale row, skips, and records a `skipped` run that looks exactly like
+    ordinary backpressure. The dashboards keep rendering. No new data ever arrives.
+
+    What makes a run abandoned
+    --------------------------
+    Age, measured from `started_at`, against a ceiling longer than the worst case.
+    There is no heartbeat to consult, so time is the only evidence available — and
+    that is precisely why the ceiling has to be generous. Guessing "abandoned" too
+    early would run two collections of one source at once and pay Apify twice, which
+    is the cost this guard exists to prevent. Too late only delays recovery.
+
+    The row is marked `failed` rather than deleted: the ledger is a record of what
+    happened, and "a worker died here" is a thing that happened. Deleting it would
+    erase the only trace of the outage.
+    """
+    now = now or timezone.now()
+    cutoff = now - timezone.timedelta(minutes=COLLECTION_LEASE_MINUTES)
+    abandoned = CollectionRun.objects.filter(
+        project=project,
+        source=source,
+        status=CollectionRun.STATUS_RUNNING,
+        started_at__lt=cutoff,
+    )
+    reclaimed = abandoned.update(
+        status=CollectionRun.STATUS_FAILED,
+        error=(
+            "Ditinggalkan: worker berhenti sebelum mencatat status, "
+            f"dan masa sewa {COLLECTION_LEASE_MINUTES} menit sudah lewat."
+        )[:500],
+        finished_at=now,
+    )
+    if reclaimed:
+        logger.warning(
+            "Mengambil alih %s run '%s' yang ditinggalkan worker (proyek %s)",
+            reclaimed, source, project.pk,
+        )
+    return reclaimed
+
+
 def collect_platform(
     project,
     platform,
@@ -62,6 +126,7 @@ def collect_platform(
             f"{start_date.strftime('%Y%m%d') if start_date else 'open'}-"
             f"{end_date.strftime('%Y%m%d') if end_date else 'open'}"
         )
+    _reclaim_abandoned_runs(project, source)
     if _is_overlapping(project, source):
         return CollectionRun.objects.create(
             project=project, source=source, status=CollectionRun.STATUS_SKIPPED,
@@ -181,6 +246,7 @@ def run_apify_collection(
 def collect_news_source(project, platform, domain, keywords):
     """Collect one publisher through its RSS/sitemap/listing adapter."""
     source = f"news:{domain.domain}"
+    _reclaim_abandoned_runs(project, source)
     if _is_overlapping(project, source):
         return CollectionRun.objects.create(
             project=project, source=source, status=CollectionRun.STATUS_SKIPPED,

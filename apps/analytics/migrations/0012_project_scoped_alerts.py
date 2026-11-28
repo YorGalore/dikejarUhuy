@@ -55,6 +55,27 @@ def assign_projects(apps, schema_editor):
 
 class Migration(migrations.Migration):
 
+    # Not atomic, and this is load-bearing rather than a preference.
+    #
+    # `assign_projects` UPDATEs analytics_alertrule and analytics_alert, and the two
+    # AlterField operations below then run ALTER TABLE on those same tables. Postgres
+    # refuses that when the writes are still pending trigger events in the same
+    # transaction:
+    #
+    #   cannot ALTER TABLE "analytics_alert" because it has pending trigger events
+    #
+    # SQLite accepts the sequence silently, which is why this went unnoticed: the test
+    # suite has always run on SQLite, and a `migrate` against an empty database writes
+    # no rows and therefore queues no trigger events. It only fails on Postgres against
+    # a database that already contains legacy rules and alerts -- which is every real
+    # deployment, and is exactly the case this migration exists to handle.
+    #
+    # Setting atomic = False lets the RunPython commit before the ALTER TABLE runs. The
+    # cost is that a failure partway through leaves the schema half-migrated rather than
+    # rolled back; the alternative is a migration that cannot run at all on the database
+    # engine this project actually deploys on.
+    atomic = False
+
     dependencies = [
         ("core", "0004_remove_analystprofile_has_political_monitoring_permission"),
         ("analytics", "0011_politicalissue_project"),

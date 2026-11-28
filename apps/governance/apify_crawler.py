@@ -519,6 +519,15 @@ def collect(
         record["matched_keyword"] = _matched_keyword(
             item, keywords, record.get("content", "")
         )
+        # The provider's own item, carried out so `ingest_items` can store it as the
+        # raw payload (F-02). It has to ride on `record` because `item` goes out of
+        # scope when this function returns, and a checksum over the normalised `record`
+        # would only prove that our parser is deterministic — not that this is what the
+        # platform sent.
+        #
+        # The leading underscore keeps it out of the documented record shape; nothing
+        # downstream reads it except the payload writer, which pops it before saving.
+        record["_raw"] = item
         normalized.append(record)
         if len(normalized) >= max_results:
             break

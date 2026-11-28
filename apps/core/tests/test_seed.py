@@ -23,3 +23,34 @@ class SeedCoreTest(TestCase):
         seed_core()
         seed_core()
         self.assertEqual(Platform.objects.count(), 7)
+
+    def test_seed_core_carries_the_aliases_people_actually_type(self):
+        """`DIY` is not derivable from `DI Yogyakarta`, so the seeder has to carry it.
+
+        Without this, location derivation misses the province the whole demo corpus is
+        about, because no post ever spells out "DI Yogyakarta".
+        """
+        seed_core()
+
+        yogyakarta = Province.objects.get(name="DI Yogyakarta")
+        self.assertIn("DIY", yogyakarta.aliases)
+        self.assertIn("Jogja", yogyakarta.aliases)
+
+        kulon_progo = Regency.objects.get(name="Kulon Progo")
+        self.assertIn("KP", kulon_progo.aliases)
+
+    def test_seed_core_does_not_overwrite_aliases_an_admin_edited(self):
+        """Aliases are tenant data. Re-running the seeder must not undo an edit.
+
+        Same rule the rest of the seed follows: it fills gaps, it does not restate
+        what somebody deliberately changed.
+        """
+        seed_core()
+        province = Province.objects.get(name="DI Yogyakarta")
+        province.aliases = ["DIY", "Jogjakarta"]
+        province.save(update_fields=["aliases"])
+
+        seed_core()
+
+        province.refresh_from_db()
+        self.assertEqual(province.aliases, ["DIY", "Jogjakarta"])

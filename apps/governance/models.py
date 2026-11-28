@@ -324,6 +324,18 @@ class ScheduledJob(models.Model):
     last_detail = models.CharField(max_length=255, blank=True)
     consecutive_failures = models.PositiveIntegerField(default=0)
 
+    # F-06. A transaction lock is released the moment the connection drops, which
+    # makes "the worker died" and "the worker is slow" indistinguishable: both look
+    # like a free row. These two columns survive the process, so the next scheduler
+    # can tell the difference — a lease that has not expired means someone is still
+    # working, and one that has means the holder is gone and the job is claimable.
+    #
+    # `leased_until` is the whole mechanism; `leased_by` exists only so an operator
+    # looking at a stuck job can find out which machine to check. Empty, not NULL,
+    # because "no holder" is a fact about the row rather than a missing value.
+    leased_until = models.DateTimeField(null=True, blank=True, db_index=True)
+    leased_by = models.CharField(max_length=100, blank=True)
+
     class Meta:
         unique_together = ("project", "job_type")
         ordering = ["project_id", "job_type"]

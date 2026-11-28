@@ -1,0 +1,181 @@
+{% comment %}
+Panel bukti untuk satu sebutan (F-04).
+
+Tujuan: setiap label di umpan harus bisa ditelusuri ke asalnya. Panel ini
+menampilkan enam komponen yang diminta proposal §3.2 — sumber, waktu koleksi,
+URL asli, ringkasan payload, checksum, model analisis — ditambah satu baris
+ketujuh untuk muatan mentah (F-02), karena checksum tidak bisa dipertanggung-
+jawabkan tanpa menyebut byte apa yang disidik jarinya.
+
+Yang belum tersedia dinyatakan apa adanya alih-alih diisi nilai pengganti.
+Waktu koleksi dan checksum belum pernah disimpan untuk korpus lama, jadi
+keduanya ditulis "tidak tercatat" dan "belum dihitung" — bukan ditebak dari
+posted_at.
+
+Hanya dipakai feed.html, karena hanya view feed yang mem-prefetch
+attributions, drivers, actor_sentiments, dan raw_payload. Memakai partial ini di
+halaman lain akan memicu query per baris.
+{% endcomment %}
+<details class="feed-provenance">
+  <summary class="feed-provenance-summary">
+    <span class="feed-provenance-summary-label">Bukti &amp; asal data</span>
+    <span class="feed-provenance-summary-hint">buka rincian</span>
+  </summary>
+
+  <div class="feed-provenance-body">
+    <dl class="feed-provenance-list">
+      <div class="feed-provenance-row">
+        <dt>Sumber</dt>
+        <dd>
+          <span class="feed-provenance-value">{{ m.platform.display_name }}</span>
+          <span class="feed-provenance-note">
+            {{ m.platform.get_channel_type_display }} &middot; diambil via {{ m.platform.get_method_display }}
+            {% if m.collector %}
+              &middot; kolektor: {{ m.collector }}
+            {% else %}
+              &middot; kolektor tidak tercatat
+            {% endif %}
+          </span>
+        </dd>
+      </div>
+
+      <div class="feed-provenance-row">
+        <dt>Waktu koleksi</dt>
+        <dd>
+          {% if m.collected_at %}
+          <span class="feed-provenance-value">{{ m.collected_at|date:"d M Y H:i" }} WIB</span>
+          <span class="feed-provenance-note">
+            Kapan PANTAU mengambil data ini, bukan kapan kontennya tayang.
+          </span>
+          {% else %}
+          <span class="feed-provenance-value is-missing">Tidak tercatat</span>
+          <span class="feed-provenance-note">
+            Sebutan ini dikoleksi sebelum metadata waktu pengambilan disimpan, jadi
+            waktu tayang di atas bukan waktu koleksi.
+          </span>
+          {% endif %}
+        </dd>
+      </div>
+
+      <div class="feed-provenance-row">
+        <dt>URL asli</dt>
+        <dd>
+          {% if m.source_url %}
+            {% if m.has_clickable_source %}
+            <a class="feed-provenance-url" href="{{ m.source_url }}" target="_blank" rel="noopener noreferrer">{{ m.source_url }}</a>
+            {% else %}
+            <span class="feed-provenance-url is-unlinked">{{ m.source_url }}</span>
+            {% endif %}
+            <span class="feed-provenance-note">
+              {% if m.has_clickable_source %}
+              Tautan dapat dibuka di tab baru.
+              {% else %}
+              Alamat internal demo, tidak mengarah ke luar sistem.
+              {% endif %}
+            </span>
+          {% else %}
+            <span class="feed-provenance-value is-missing">Tidak tercatat</span>
+            <span class="feed-provenance-note">
+              Sumber asli tidak disimpan saat sebutan ini dikoleksi.
+            </span>
+          {% endif %}
+        </dd>
+      </div>
+
+      {% if m.location_confidence is not None %}
+      <div class="feed-provenance-row feed-provenance-location">
+        <dt>Lokasi</dt>
+        <dd>
+          <span class="feed-provenance-value">
+            {% if m.regency %}{{ m.regency.name }}{% if m.province %}, {% endif %}{% endif %}{% if m.province %}{{ m.province.name }}{% endif %}
+          </span>
+          <span class="feed-provenance-note">
+            {{ m.get_location_source_display }} &middot; keyakinan {{ m.location_confidence|floatformat:2 }}
+            {% if m.location_note %}
+            <br>{{ m.location_note }}
+            {% endif %}
+          </span>
+        </dd>
+      </div>
+      {% endif %}
+
+      <div class="feed-provenance-row">
+        <dt>Ringkasan payload</dt>
+        <dd>
+          <span class="feed-provenance-value">{{ m.content_snippet|truncatechars:160 }}</span>
+          <span class="feed-provenance-note">
+            Ringkasan dari kolom yang sudah dinormalisasi saat pengambilan, bukan
+            muatan mentah dari platform.
+          </span>
+        </dd>
+      </div>
+
+      <div class="feed-provenance-row">
+        <dt>Muatan mentah</dt>
+        <dd>
+          {% if m.raw_payload %}
+          <span class="feed-provenance-value">{{ m.raw_payload.byte_size }} byte</span>
+          <span class="feed-provenance-note">
+            Ukuran muatan yang tersimpan, diambil
+            {{ m.raw_payload.captured_at|date:"d M Y H:i" }} WIB. Angka ini dibaca dari
+            baris muatan itu sendiri, bukan dari kolom ringkasan di atas.
+          </span>
+          {% else %}
+          <span class="feed-provenance-value is-missing">Tidak tersimpan</span>
+          <span class="feed-provenance-note">
+            Sebutan ini dikoleksi sebelum muatan mentah disimpan, dan sumbernya tidak
+            lagi menyajikan byte yang sama. Yang hilang tidak bisa dibuat ulang tanpa
+            mengarang.
+          </span>
+          {% endif %}
+        </dd>
+      </div>
+
+      <div class="feed-provenance-row">
+        <dt>Checksum</dt>
+        <dd>
+          {% if m.payload_checksum %}
+          <span class="feed-provenance-value feed-provenance-checksum">{{ m.payload_checksum }}</span>
+          <span class="feed-provenance-note">
+            Sidik jari SHA-256 dari muatan mentah yang tersimpan. Bisa dihitung ulang
+            dari muatan itu, dan hasilnya harus sama persis.
+          </span>
+          {% else %}
+          <span class="feed-provenance-value is-missing">Belum dihitung</span>
+          <span class="feed-provenance-note">
+            Muatan mentah belum disimpan, jadi sidik jari SHA-256 belum bisa dibuat.
+          </span>
+          {% endif %}
+        </dd>
+      </div>
+
+      <div class="feed-provenance-row">
+        <dt>Model analisis</dt>
+        <dd>
+          {% if m.analysis_models %}
+          <ul class="feed-provenance-models">
+            {% for entry in m.analysis_models %}
+            <li class="feed-provenance-model">
+              <span class="feed-provenance-model-stage">{{ entry.stage }}</span>
+              <span class="feed-provenance-model-name">{{ entry.model }}</span>
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <span class="feed-provenance-value is-missing">Belum ada model yang tercatat</span>
+          <span class="feed-provenance-note">
+            Tidak ada tahap analisis yang menuliskan nama modelnya untuk sebutan ini.
+          </span>
+          {% endif %}
+        </dd>
+      </div>
+    </dl>
+
+    <div class="feed-provenance-actions">
+      <button type="button" class="feed-provenance-copy" data-provenance-copy>
+        Salin bukti sebagai teks
+      </button>
+      <span class="feed-provenance-copy-status" role="status" aria-live="polite"></span>
+    </div>
+  </div>
+</details>

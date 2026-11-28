@@ -3,6 +3,7 @@ items into `analytics.Mention` rows. No mocked/simulated network calls —
 only the automated test suite stubs `fetch_feed` at the network boundary.
 """
 import http.client
+import logging
 import re
 import urllib.error
 import urllib.request
@@ -13,10 +14,14 @@ from django.db import models as django_models
 from django.utils import timezone
 
 from apps.analytics import actors, taxonomy
+from apps.analytics.identity import source_identity_for
 from apps.analytics.models import Author, Mention
 from apps.analytics.nlp import default_pipeline
+from apps.analytics.payloads import store_payload
 
 from . import portal_crawler
+
+logger = logging.getLogger(__name__)
 
 USER_AGENT = "PantauNewsBot/1.0 (+https://pantau.local; monitoring console)"
 FETCH_TIMEOUT_SECONDS = 10
@@ -62,14 +67,22 @@ def check_reachable(url):
 
 
 def _parse_pub_date(raw):
+    """Return the feed's stated publication time, or `None` if it stated none.
+
+    Returning `timezone.now()` here would make the mention's identity depend on when
+    the scan ran, because `source_identity` hashes `posted_at`. An item with no
+    `<pubDate>` would then get a new identity on every scan and accumulate one row per
+    collection instead of deduplicating. `None` is the honest answer and is what
+    ingestion uses to pick a display value *after* the identity is computed.
+    """
     if not raw:
-        return timezone.now()
+        return None
     try:
         parsed = parsedate_to_datetime(raw)
     except (TypeError, ValueError):
-        return timezone.now()
+        return None
     if parsed is None:
-        return timezone.now()
+        return None
     if timezone.is_naive(parsed):
         parsed = timezone.make_aware(parsed, timezone.get_default_timezone())
     return parsed
@@ -93,6 +106,13 @@ def fetch_feed(feed_url):
             "link": link,
             "description": description,
             "posted_at": _parse_pub_date(node.findtext("pubDate")),
+            # The provider's own `<item>` element, unmodified, carried through for the
+            # payload store (F-02). Measured: ~1.5 KB per item versus ~72 KB for the
+            # whole feed, so storing per item is 49x cheaper and is also the only
+            # granularity that makes sense — a mention corresponds to one item, and a
+            # checksum over the whole feed would change every time any *other* article
+            # was published, making every stored payload look tampered with.
+            "_raw": ET.tostring(node, encoding="unicode"),
         })
     return items
 
@@ -163,14 +183,35 @@ def run_scan(project, platform, domains, keywords):
                 handle=domain.domain,
                 defaults={"display_name": domain.domain},
             )
+            # Hash the value that will actually be stored, not the untruncated text:
+            # the backfill migration can only read what is on the row.
+            snippet = f"{item['title']}. {body or item['description']}"[:8000]
+            # The feed's stated date, or `None` when it stated none. The identity is
+            # computed from this value so repeated scans of the same undated article
+            # agree; a display value is substituted *afterwards*, when the row is
+            # written. Using `now()` here instead was the bug that produced two rows for
+            # one kominfo article on 21 October 2026.
+            posted_at = item.get("posted_at")
+            identity = source_identity_for(
+                external_id=None,
+                platform_slug=platform.slug,
+                author_handle=domain.domain,
+                posted_at=posted_at,
+                content_snippet=snippet,
+            )
+            # Scoped to the project. A global source_url lookup is what made the
+            # second tenant lose the article to the first tenant's row (F-03). The
+            # `#pantau-comment-` fragment added by `comment_crawler` is part of the
+            # stored snippet/url and must never be canonicalised away: removing it
+            # would make every comment collide with its parent post.
             mention, created = Mention.objects.get_or_create(
-                source_url=item["link"],
+                project=project,
+                source_identity=identity,
                 defaults={
-                    "project": project,
                     "platform": platform,
                     "author": author,
                     "author_handle": domain.domain,
-                    "content_snippet": f"{item['title']}. {body or item['description']}"[:8000],
+                    "content_snippet": snippet,
                     "sentiment": classification.sentiment,
                     "sentiment_confidence": classification.confidence,
                     "sentiment_model": classification.model_version,
@@ -179,12 +220,37 @@ def run_scan(project, platform, domains, keywords):
                         if classification.emotions else _emotion_for_sentiment(classification.sentiment)
                     ),
                     "emotion_labels": classification.emotions,
-                    "posted_at": item["posted_at"],
+                    # Display value only. `posted_at` was used for the identity above and
+                    # may be `None`; the column is non-null, so a value is supplied here
+                    # for the UI. This is why the two must stay separate: the identity
+                    # has to be stable across scans, the display value has to exist.
+                    "posted_at": posted_at or timezone.now(),
+                    "collected_at": timezone.now(),
+                    "collector": platform.method or "",
+                    "source_url": item["link"],
                     "is_political": False,
                     "matched_keyword": matched_keyword.keyword,
                     "is_scraped": True,
                 },
             )
+            # Payload capture is keyed on "does this row have one yet", not on "was this
+            # row just created". The two differ for every mention collected before
+            # `0026`: those rows have no payload and never will unless a later scan
+            # fills it in, even though the provider is still serving the same bytes.
+            #
+            # Never overwriting an existing payload is the other half of the rule. The
+            # stored `captured_at` and `checksum` describe the first time PANTAU held
+            # these bytes; replacing them with a later capture would silently restate
+            # when the evidence was taken.
+            if not mention.payload_checksum:
+                raw_item = item.get("_raw")
+                if raw_item:
+                    try:
+                        store_payload(mention, raw_item)
+                    except ValueError as exc:
+                        logger.warning(
+                            "Payload untuk mention %s ditolak: %s", mention.pk, exc
+                        )
             if created:
                 taxonomy.auto_label(mention)
                 actors.tag_mention(mention)

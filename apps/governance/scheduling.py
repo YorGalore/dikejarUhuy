@@ -12,8 +12,10 @@ scheduler replicas cannot run the same job twice. Adding a broker would add an o
 component and a failure mode without adding a capability.
 """
 import logging
+import os
+import socket
 
-from django.db import transaction
+from django.db import models, transaction
 from django.utils import timezone
 
 from .models import ManualCollectionRequest, ScheduledJob
@@ -28,6 +30,29 @@ COLLECTION_ENABLED_KEY = "collection.enabled"
 # geometrically, but keep checking often enough to notice recovery within the hour.
 BACKOFF_FACTOR = 2
 MAX_BACKOFF_MINUTES = 60
+
+# F-06. How long a scheduler claims a job for before another replica may take it.
+#
+# Longer than the worst case, not the average: a collection cycle that touches Apify
+# and then crawls comments can run for several minutes (docker-compose.yml budgets
+# four for the collection container). A lease shorter than the worst case is worse
+# than no lease at all — it would hand a still-running job to a second worker and pay
+# Apify twice, which is the exact cost this feature exists to avoid.
+#
+# The trade-off on the other side is recovery time: a worker killed mid-job leaves
+# the source blocked until this expires. Fifteen minutes is short enough that an
+# operator notices nothing, and long enough that it never fires under load.
+JOB_LEASE_MINUTES = 15
+
+
+def _lease_holder():
+    """`hostname:pid` — enough to find the machine, not enough to identify a person.
+
+    Deliberately not a username: the scheduler runs as a service, and a lease naming
+    whoever deployed it would be a fact about the deploy rather than about the run.
+    """
+    return f"{socket.gethostname()}:{os.getpid()}"
+
 
 
 def collection_enabled():
@@ -274,9 +299,19 @@ def run_pending_manual_collections(limit=1):
 
 
 def due_jobs(now=None):
+    """Jobs whose time has come and that nobody currently holds.
+
+    The lease condition is what makes a crashed worker recoverable. Without it, a
+    job interrupted mid-run keeps `next_run_at` in the past forever — it is due, it
+    is picked up, and it is run again while the original worker may still be alive.
+    With it, the row itself records who holds the job and until when, so the next
+    scheduler can tell "still running" from "abandoned".
+    """
     now = now or timezone.now()
-    return ScheduledJob.objects.filter(enabled=True, next_run_at__lte=now).select_related(
-        "project"
+    return (
+        ScheduledJob.objects.filter(enabled=True, next_run_at__lte=now)
+        .filter(models.Q(leased_until__isnull=True) | models.Q(leased_until__lt=now))
+        .select_related("project")
     )
 
 
@@ -302,47 +337,76 @@ def run_job(job):
 
     Never raises: a single broken job must not take down the scheduler loop and with it
     every other project's monitoring.
+
+    The lease is taken before the handler and released in a `finally`, because there
+    are three ways out of this function — success, handler exception, and the kill
+    switch — and a lease leaked on any one of them stops that job forever. `finally`
+    is the only shape that cannot miss a path added later.
     """
     now = timezone.now()
 
-    if job.job_type in COLLECTION_JOBS and not collection_enabled():
-        # Checked here, at the moment work is about to happen — not when the job was
-        # scheduled. A kill switch has to work when someone is panicking.
-        job.last_status = ScheduledJob.STATUS_SKIPPED
-        job.last_detail = "Koleksi dihentikan (kill switch aktif)"
+    # Claim before the work, not after: the lease has to be visible to a second
+    # replica for the entire duration of the run. Written with `update()` rather than
+    # `save()` so a concurrent writer's other columns are not overwritten from a
+    # stale in-memory copy.
+    ScheduledJob.objects.filter(pk=job.pk).update(
+        leased_until=now + timezone.timedelta(minutes=JOB_LEASE_MINUTES),
+        leased_by=_lease_holder(),
+    )
+
+    try:
+        if job.job_type in COLLECTION_JOBS and not collection_enabled():
+            # Checked here, at the moment work is about to happen — not when the job was
+            # scheduled. A kill switch has to work when someone is panicking.
+            job.last_status = ScheduledJob.STATUS_SKIPPED
+            job.last_detail = "Koleksi dihentikan (kill switch aktif)"
+            job.last_run_at = now
+            _reschedule(job, now, failed=False)
+            job.save()
+            return job
+
+        handler = HANDLERS.get(job.job_type)
+        try:
+            if handler is None:
+                raise RuntimeError(f"Jenis pekerjaan tidak dikenal: {job.job_type}")
+            detail = handler(job.project)
+        except Exception as exc:
+            logger.exception("Pekerjaan terjadwal gagal: %s (%s)", job.job_type, job.project_id)
+            job.consecutive_failures += 1
+            job.last_status = ScheduledJob.STATUS_FAILED
+            job.last_error = str(exc)[:500]
+            job.last_detail = ""
+            job.last_run_at = now
+            _reschedule(job, now, failed=True)
+            job.save()
+            return job
+
+        job.consecutive_failures = 0
+        job.last_status = ScheduledJob.STATUS_OK
+        job.last_error = ""
+        job.last_detail = (detail or "")[:255]
         job.last_run_at = now
         _reschedule(job, now, failed=False)
         job.save()
         return job
-
-    handler = HANDLERS.get(job.job_type)
-    try:
-        if handler is None:
-            raise RuntimeError(f"Jenis pekerjaan tidak dikenal: {job.job_type}")
-        detail = handler(job.project)
-    except Exception as exc:
-        logger.exception("Pekerjaan terjadwal gagal: %s (%s)", job.job_type, job.project_id)
-        job.consecutive_failures += 1
-        job.last_status = ScheduledJob.STATUS_FAILED
-        job.last_error = str(exc)[:500]
-        job.last_detail = ""
-        job.last_run_at = now
-        _reschedule(job, now, failed=True)
-        job.save()
-        return job
-
-    job.consecutive_failures = 0
-    job.last_status = ScheduledJob.STATUS_OK
-    job.last_error = ""
-    job.last_detail = (detail or "")[:255]
-    job.last_run_at = now
-    _reschedule(job, now, failed=False)
-    job.save()
-    return job
+    finally:
+        # Unconditional release. `job.save()` above deliberately does not touch these
+        # columns — the lease is scheduler state, not job outcome — so the clear has to
+        # be its own write.
+        ScheduledJob.objects.filter(pk=job.pk).update(leased_until=None, leased_by="")
+        job.leased_until = None
+        job.leased_by = ""
 
 
 def run_due(now=None):
-    """Run every job whose time has come. Returns the jobs that were run."""
+    """Run every job whose time has come. Returns the jobs that were run.
+
+    The claim and the work are deliberately in separate transactions. Holding the
+    row lock for the duration of the work — which it was, until F-06 — means a
+    four-minute Apify collection pins a database connection for four minutes and, on
+    Postgres, delays autovacuum. The lease takes over from there: it says who holds
+    the job without holding anything.
+    """
     now = now or timezone.now()
     ran = []
 
@@ -354,11 +418,21 @@ def run_due(now=None):
             job = (
                 ScheduledJob.objects.select_for_update(skip_locked=True)
                 .filter(pk=candidate, enabled=True, next_run_at__lte=now)
+                .filter(
+                    models.Q(leased_until__isnull=True)
+                    | models.Q(leased_until__lt=now)
+                )
                 .select_related("project")
                 .first()
             )
             if job is None:
                 continue
-            ran.append(run_job(job))
+            # Claim inside the lock, run outside it. The lease is what carries the
+            # claim past the end of this transaction.
+            job.leased_until = now + timezone.timedelta(minutes=JOB_LEASE_MINUTES)
+            job.leased_by = _lease_holder()
+            job.save(update_fields=["leased_until", "leased_by"])
+
+        ran.append(run_job(job))
 
     return ran

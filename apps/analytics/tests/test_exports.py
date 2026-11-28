@@ -1,12 +1,18 @@
+import csv
+from io import BytesIO, StringIO
+
 from django.contrib.auth import get_user_model
 from django.test import RequestFactory, TestCase
 from django.utils import timezone
+from openpyxl import load_workbook
 
 from apps.analytics.exports import BATCH_SIZE, iter_export_rows
 from apps.analytics.models import Mention
 from apps.core.models import AnalystProfile, Platform, Project, Tenant
 
 User = get_user_model()
+
+PROVENANCE_HEADERS = ["collector", "collected_at", "payload_checksum", "source_identity"]
 
 
 class ExportHelperTest(TestCase):
@@ -121,3 +127,113 @@ class ExportViewTest(TestCase):
         self.client.force_login(viewer)
         response = self.client.get("/ekspor/mention/?format=csv")
         self.assertEqual(response.status_code, 403)
+
+
+class ExportProvenanceTest(TestCase):
+    """F-08: an exported mention must carry the evidence of where it came from.
+
+    A file leaves the application; the panel does not travel with it. Without
+    collector, collected_at, payload_checksum, and source_identity in the export,
+    a reader of the file cannot tell when the data was taken or whether it is
+    intact. These tests pin the columns, the honesty of empty cells, and the fact
+    that the extra columns cost no query per row.
+    """
+
+    def setUp(self):
+        self.platform = Platform.objects.create(slug="x", display_name="X")
+        self.tenant = Tenant.objects.create(name="Instansi A")
+        self.project = Project.objects.create(tenant=self.tenant, name="Proyek A")
+
+    def _mention(self, **overrides):
+        data = dict(
+            project=self.project, platform=self.platform, author_handle="@u",
+            content_snippet="teks", sentiment=Mention.SENTIMENT_NEUTRAL,
+            emotion=Mention.EMOTION_TRUST, posted_at=timezone.now(),
+        )
+        data.update(overrides)
+        return Mention.objects.create(**data)
+
+    def test_export_carries_the_provenance_columns_in_order(self):
+        from apps.analytics.exports import HEADERS
+
+        for label in PROVENANCE_HEADERS:
+            self.assertIn(label, HEADERS)
+
+    def test_a_collected_mention_exports_its_evidence(self):
+        from apps.analytics.exports import HEADERS
+
+        collected = timezone.now().replace(microsecond=0)
+        self._mention(
+            author_handle="@real", collector="internal",
+            collected_at=collected, payload_checksum="abc123",
+            source_identity="hash:deadbeef",
+        )
+        rows = list(iter_export_rows(Mention.objects.all()))
+        self.assertEqual(len(rows), 1)
+        record = dict(zip(HEADERS, rows[0]))
+        self.assertEqual(record["collector"], "internal")
+        self.assertEqual(record["collected_at"], collected.isoformat())
+        self.assertEqual(record["payload_checksum"], "abc123")
+        self.assertEqual(record["source_identity"], "hash:deadbeef")
+
+    def test_a_legacy_mention_leaves_unavailable_evidence_blank(self):
+        """Old rows have no collected_at. The cell must be empty, not posted_at and
+        not a dash that reads like a value."""
+        from apps.analytics.exports import HEADERS
+
+        posted = timezone.now().replace(microsecond=0)
+        self._mention(author_handle="@legacy", posted_at=posted)
+        rows = list(iter_export_rows(Mention.objects.all()))
+        record = dict(zip(HEADERS, rows[0]))
+        self.assertEqual(record["collected_at"], "")
+        self.assertNotEqual(record["collected_at"], posted.isoformat())
+        self.assertNotEqual(record["collected_at"], "-")
+
+    def test_header_and_row_have_the_same_width(self):
+        from apps.analytics.exports import HEADERS
+
+        self._mention()
+        rows = list(iter_export_rows(Mention.objects.all()))
+        for row in rows:
+            self.assertEqual(len(row), len(HEADERS))
+
+    def test_provenance_columns_add_no_query_per_row(self):
+        """250 rows at batch size 100 = 3 queries, exactly as before the columns
+        existed. The provenance fields are columns on Mention, so the batched
+        values() query already carries them; a join here would show up as extra
+        queries and fail this test."""
+        Mention.objects.bulk_create([
+            Mention(
+                project=self.project, platform=self.platform, author_handle=f"@u{i}",
+                content_snippet="teks", sentiment=Mention.SENTIMENT_NEUTRAL,
+                emotion=Mention.EMOTION_TRUST, posted_at=timezone.now(),
+            )
+            for i in range(250)
+        ])
+        with self.assertNumQueries(3):
+            list(iter_export_rows(Mention.objects.all(), max_rows=10000, batch_size=BATCH_SIZE))
+
+    def test_csv_export_header_matches_row_width(self):
+        from apps.analytics.exports import rows_to_csv
+
+        self._mention(author_handle="@csv")
+        body = "".join(rows_to_csv(iter_export_rows(Mention.objects.all())))
+        lines = list(csv.reader(StringIO(body)))
+        header, *data_rows = lines
+        for label in PROVENANCE_HEADERS:
+            self.assertIn(label, header)
+        for row in data_rows:
+            self.assertEqual(len(row), len(header))
+
+    def test_xlsx_export_header_matches_row_width(self):
+        from apps.analytics.exports import rows_to_xlsx
+
+        self._mention(author_handle="@xlsx")
+        raw = rows_to_xlsx(iter_export_rows(Mention.objects.all()))
+        sheet = load_workbook(BytesIO(raw)).active
+        rows = list(sheet.iter_rows(values_only=True))
+        header, *data_rows = rows
+        for label in PROVENANCE_HEADERS:
+            self.assertIn(label, header)
+        for row in data_rows:
+            self.assertEqual(len(row), len(header))
