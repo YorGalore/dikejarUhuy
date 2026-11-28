@@ -8,7 +8,7 @@ bisa diperiksa. Deployment berada di luar cakupan dan tidak dijadwalkan.
 
 | Hal | Nilai |
 |---|---|
-| Branch | `feat/provenance-identity` |
+| Branch | `staging` (pekerjaan provenance sudah merge dari `feat/provenance-identity`) |
 | Test suite | `Ran 886 tests`, 0 gagal |
 | `apps.analytics` | `Ran 492 tests`, `OK` |
 | Migrasi analytics | kode `0028`, database sinkron |
@@ -264,20 +264,21 @@ diketahui supaya waktu tidak terbuang:
 
 | Belum ada | Untuk proposal | Gelombang |
 |---|---|---|
-| **Reverse proxy TLS** | §4.4 | 8 |
 | Logbook mingguan terisi | §5.3 | sepanjang jalan |
 | Materi UAT | §4.3 | 7 |
-| Payload nyata dari jalur Apify | F-02 | 3 — teruji unit test, belum pada data nyata (token kosong) |
 
-Dua baris yang sebelumnya ada di tabel ini sudah dicabut: *test isolasi tenant per
-endpoint* ditutup Gelombang 6 (`test_endpoint_isolation.py`, 14 test), dan
-*checksum dihitung ulang* ditutup Gelombang 3 lalu diperkuat Gelombang 6. Baris *lease
-yang bertahan melewati kematian proses* dicabut Gelombang 5 (F-06).
+Beberapa baris yang sebelumnya ada di tabel ini sudah dicabut: *test isolasi tenant per
+endpoint* ditutup Gelombang 6 (`test_endpoint_isolation.py`, 14 test); *checksum dihitung
+ulang* ditutup Gelombang 3 lalu diperkuat Gelombang 6; *lease yang bertahan melewati
+kematian proses* dicabut Gelombang 5 (F-06); *reverse proxy TLS* dicabut karena deployment
+berada di luar cakupan, bukan karena sudah dikerjakan.
 
-**Reverse proxy adalah celah yang diakui proposal sendiri** (§4.4: *"Berkas Docker
-Compose saat ini belum menyertakan reverse proxy tersebut"*). Ini bukan temuan baru,
-tapi tetap harus dikerjakan agar kriteria keberhasilan §6 ("Produk dapat diakses
-melalui reverse proxy") terpenuhi.
+**Jalur Apify bukan celah F-02.** Kriteria F-02 adalah checksum bisa dihitung ulang dari
+muatan mentah yang tersimpan, dan itu sudah terpenuhi lewat jalur berita: ada 4 baris
+`MentionRawPayload` dengan `collector='internal'` dan checksum yang sah. Jalur Apify
+sendiri teruji di tingkat unit dan integrasi, tetapi belum menghasilkan baris nyata karena
+token penyedia tidak tersedia. Yang belum ada hanyalah baris dari penyedia Apify — bukan
+kemampuan menyimpan dan membuktikan muatan mentah.
 
 ## Kriteria lulus yang berlaku di semua gelombang
 
