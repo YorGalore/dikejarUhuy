@@ -16,7 +16,7 @@ untuk dipercaya.
 
 | Minggu | Fokus | Berkas |
 |---|---|---|
-| — | — | belum ada |
+| 43 | Fondasi sampai pengujian integrasi | [2026-W43.md](2026-W43.md) |
 
 ## Cara mengisi
 
