@@ -1,3 +1,5 @@
+from unittest import mock
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 
@@ -27,7 +29,8 @@ from apps.core.demo_kulon_progo import (
 )
 from apps.core.models import AnalystProfile, Project, Tenant
 from apps.core.seed import seed_core
-from apps.governance.models import MonitoredDomain, MonitoringKeyword, ScheduledJob
+from apps.governance import orchestrator
+from apps.governance.models import CollectionRun, MonitoredDomain, MonitoringKeyword, ScheduledJob
 
 
 class KulonProgoDemoSeedTest(TestCase):
@@ -195,6 +198,42 @@ class KulonProgoDemoSeedTest(TestCase):
         self.assertEqual(brief.status, DailyBrief.STATUS_DRAFT)
         self.assertGreaterEqual(brief.issues.count(), 1)
         self.assertTrue(brief.issues.filter(title="Dugaan Pungli Garongan").exists())
+
+    def _database_that_still_has_the_retired_domain(self):
+        """A database seeded before www.bisnis.com was retired still holds its row."""
+        _tenant, project = seed_kulon_progo_demo()
+        MonitoredDomain.objects.update_or_create(
+            project=project,
+            domain="www.bisnis.com",
+            defaults={
+                "adapter": "portal-listing",
+                "feed_url": "https://www.bisnis.com/",
+                "status": MonitoredDomain.STATUS_ACTIVE,
+            },
+        )
+        return project
+
+    def test_reseed_removes_a_domain_that_was_retired_from_the_fixture(self):
+        project = self._database_that_still_has_the_retired_domain()
+
+        seed_kulon_progo_demo()
+
+        self.assertFalse(
+            MonitoredDomain.objects.filter(project=project, domain="www.bisnis.com").exists()
+        )
+
+    def test_news_collection_after_reseed_never_scans_the_retired_domain(self):
+        project = self._database_that_still_has_the_retired_domain()
+        seed_kulon_progo_demo()
+
+        fake_result = {"new_mentions": 0, "sources_scanned": 1, "errors": []}
+        with mock.patch("apps.governance.scraping.run_scan", return_value=fake_result):
+            runs = orchestrator.run_news_collection(project)
+
+        self.assertTrue(runs, "anti-vacuity: the other news domains must still be scanned")
+        self.assertFalse(
+            CollectionRun.objects.filter(project=project, source="news:www.bisnis.com").exists()
+        )
 
     def test_demo_populates_the_early_warning_features(self):
         """A fresh install must not show empty attribution/driver/escalation
