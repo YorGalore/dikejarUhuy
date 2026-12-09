@@ -89,13 +89,16 @@ DOMAINS = [
     ("yogyakarta.kompas.com", "portal-listing", "https://yogyakarta.kompas.com/"),
     ("jogja.idntimes.com", "portal-listing", "https://jogja.idntimes.com/"),
     ("radarjogja.jawapos.com", "portal-listing", "https://radarjogja.jawapos.com/kulonprogo/"),
-    ("www.bisnis.com", "portal-listing", "https://www.bisnis.com/"),
     ("espos.id", "portal-listing", "https://espos.id/"),
     ("kulonprogokab.go.id", "portal-listing", "https://kulonprogokab.go.id/"),
 ]
 
 LEGACY_DOMAIN_ALIASES = {"prolimannews.com", "vivajogja.com", "detik.com", "purworejo24.com", "kulonprogokab.go.id"}
 
+# Publishers the fixture used to seed and has retired on purpose. Not an alias: these are
+# real portals, removed because they answer 403 to the crawler on every scan (#6).
+# Reseeding deletes their rows so an older database stops scanning them.
+RETIRED_DOMAINS = {"www.bisnis.com"}
 
 PROGRAMS = [
     ("BBGRM 2026", "Dinas PMD Dalduk dan KB", ["bbgrm", "bulan bhakti gotong royong"]),
@@ -366,6 +369,7 @@ def _seed_governance(tenant, project, user):
     # Earlier demo revisions used brand-like hostnames that do not resolve to the
     # publishers' live portals. They are fixture-owned, so replace them on reseed.
     MonitoredDomain.objects.filter(project=project, domain__in=LEGACY_DOMAIN_ALIASES).delete()
+    MonitoredDomain.objects.filter(project=project, domain__in=RETIRED_DOMAINS).delete()
     for platform in Platform.objects.exclude(slug__in=["berita", "forum"]):
         actor_config = ACTOR_CONFIG.get(platform.slug, {})
         PlatformIntegration.objects.update_or_create(

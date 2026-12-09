@@ -95,10 +95,9 @@ PORTALS = {
         "listing", "https://radarjogja.jawapos.com/kulonprogo/",
         ("https://radarjogja.jawapos.com/",),
     ),
-    "www.bisnis.com": PortalSpec(
-        "listing", "https://www.bisnis.com/",
-        ("https://www.bisnis.com/",),
-    ),
+
+    # www.bisnis.com dihapus (#6): 403 permanen sejak 25 Okt 2026, dicek ulang 9 Des 2026.
+    
     "espos.id": PortalSpec(
         "listing", "https://espos.id/",
         ("https://espos.id/",),
