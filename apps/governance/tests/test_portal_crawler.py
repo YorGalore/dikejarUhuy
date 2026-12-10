@@ -19,6 +19,31 @@ class PortalRegistryTest(SimpleTestCase):
         # collection cycle only added a failed CollectionRun (issue #6)
         self.assertNotIn("www.bisnis.com", portal_crawler.PORTALS)
 
+    def test_feed_portals_for_issue_7_are_registered(self):
+        # five Kulon Progo OPD sites and the DIY DPRD publish an open RSS feed (issue #7)
+        opd = ("setwan", "dinkes", "pendidikan", "pertanian", "dishub")
+        expected = {
+            f"{name}.kulonprogokab.go.id": (
+                f"https://{name}.kulonprogokab.go.id/rss.xml",
+                f"https://{name}.kulonprogokab.go.id/publikasi/detail/",
+            )
+            for name in opd
+        }
+        expected["dprd-diy.jogjaprov.go.id"] = (
+            "https://dprd-diy.jogjaprov.go.id/feed/",
+            "https://dprd-diy.jogjaprov.go.id/",
+        )
+        seeded = {domain: (adapter, url) for domain, adapter, url in DOMAINS}
+
+        for domain, (feed_url, prefix) in expected.items():
+            with self.subTest(domain=domain):
+                self.assertIn(domain, portal_crawler.PORTALS)
+                spec = portal_crawler.PORTALS[domain]
+                self.assertEqual(spec.strategy, "rss")
+                self.assertEqual(spec.start_url, feed_url)
+                self.assertEqual(spec.article_prefixes, (prefix,))
+                self.assertEqual(seeded.get(domain), ("portal-rss", feed_url))
+
     @mock.patch("apps.governance.portal_crawler._get")
     @mock.patch("apps.governance.portal_crawler._robots_allows", return_value=True)
     def test_reachable_uses_registered_starter(self, mock_robots, mock_get):
