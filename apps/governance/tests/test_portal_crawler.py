@@ -14,6 +14,11 @@ class PortalRegistryTest(SimpleTestCase):
             {domain for domain, _adapter, _feed_url in DOMAINS},
         )
 
+    def test_a_publisher_that_answers_403_on_every_scan_is_not_registered(self):
+        # www.bisnis.com answered 403 on 25 Oct and again on 9 Dec 2026, so every
+        # collection cycle only added a failed CollectionRun (issue #6)
+        self.assertNotIn("www.bisnis.com", portal_crawler.PORTALS)
+
     @mock.patch("apps.governance.portal_crawler._get")
     @mock.patch("apps.governance.portal_crawler._robots_allows", return_value=True)
     def test_reachable_uses_registered_starter(self, mock_robots, mock_get):
