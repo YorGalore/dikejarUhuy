@@ -91,6 +91,12 @@ DOMAINS = [
     ("radarjogja.jawapos.com", "portal-listing", "https://radarjogja.jawapos.com/kulonprogo/"),
     ("espos.id", "portal-listing", "https://espos.id/"),
     ("kulonprogokab.go.id", "portal-listing", "https://kulonprogokab.go.id/"),
+    ("setwan.kulonprogokab.go.id", "portal-rss", "https://setwan.kulonprogokab.go.id/rss.xml"),
+    ("dinkes.kulonprogokab.go.id", "portal-rss", "https://dinkes.kulonprogokab.go.id/rss.xml"),
+    ("pendidikan.kulonprogokab.go.id", "portal-rss", "https://pendidikan.kulonprogokab.go.id/rss.xml"),
+    ("pertanian.kulonprogokab.go.id", "portal-rss", "https://pertanian.kulonprogokab.go.id/rss.xml"),
+    ("dishub.kulonprogokab.go.id", "portal-rss", "https://dishub.kulonprogokab.go.id/rss.xml"),
+    ("dprd-diy.jogjaprov.go.id", "portal-rss", "https://dprd-diy.jogjaprov.go.id/feed/"),
 ]
 
 LEGACY_DOMAIN_ALIASES = {"prolimannews.com", "vivajogja.com", "detik.com", "purworejo24.com", "kulonprogokab.go.id"}

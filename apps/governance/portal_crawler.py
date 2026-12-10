@@ -104,6 +104,30 @@ PORTALS = {
         "listing", "https://kulonprogokab.go.id/",
         ("https://kulonprogokab.go.id/",),
     ),
+        "setwan.kulonprogokab.go.id": PortalSpec(
+        "rss", "https://setwan.kulonprogokab.go.id/rss.xml",
+        ("https://setwan.kulonprogokab.go.id/publikasi/detail/",),
+    ),
+    "dinkes.kulonprogokab.go.id": PortalSpec(
+        "rss", "https://dinkes.kulonprogokab.go.id/rss.xml",
+        ("https://dinkes.kulonprogokab.go.id/publikasi/detail/",),
+    ),
+    "pendidikan.kulonprogokab.go.id": PortalSpec(
+        "rss", "https://pendidikan.kulonprogokab.go.id/rss.xml",
+        ("https://pendidikan.kulonprogokab.go.id/publikasi/detail/",),
+    ),
+    "pertanian.kulonprogokab.go.id": PortalSpec(
+        "rss", "https://pertanian.kulonprogokab.go.id/rss.xml",
+        ("https://pertanian.kulonprogokab.go.id/publikasi/detail/",),
+    ),
+    "dishub.kulonprogokab.go.id": PortalSpec(
+        "rss", "https://dishub.kulonprogokab.go.id/rss.xml",
+        ("https://dishub.kulonprogokab.go.id/publikasi/detail/",),
+    ),
+    "dprd-diy.jogjaprov.go.id": PortalSpec(
+        "rss", "https://dprd-diy.jogjaprov.go.id/feed/",
+        ("https://dprd-diy.jogjaprov.go.id/",),
+    ),
 }
 
 
