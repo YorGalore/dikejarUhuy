@@ -104,7 +104,7 @@ PORTALS = {
         "listing", "https://kulonprogokab.go.id/",
         ("https://kulonprogokab.go.id/",),
     ),
-        "setwan.kulonprogokab.go.id": PortalSpec(
+    "setwan.kulonprogokab.go.id": PortalSpec(
         "rss", "https://setwan.kulonprogokab.go.id/rss.xml",
         ("https://setwan.kulonprogokab.go.id/publikasi/detail/",),
     ),
